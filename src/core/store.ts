@@ -80,7 +80,7 @@ export async function setRace(race: Race | null, opts: { publish?: boolean } = {
     ls.setItem('race_id', race.id);
     const events = await db.eventsOf(race.id);
     set({ race, events, pending: events.filter((e) => !e.synced).length });
-    if (opts.publish && state.cloud) cloudApi.pushRace(race).catch((e) => set({ syncError: String(e.message ?? e) }));
+    if (opts.publish && state.cloud && !isDemo(race.id)) cloudApi.pushRace(race).catch((e) => set({ syncError: String(e.message ?? e) }));
   } else {
     ls.removeItem('race_id');
     set({ race: null, events: [], pending: 0 });
@@ -123,12 +123,14 @@ export async function addEvent(e: Omit<RaceEvent, 'id' | 'raceId' | 'deviceId' |
   return full;
 }
 
-export async function importEvents(list: RaceEvent[]) {
+export const isDemo = (id?: string) => !!id?.startsWith('DEMO');
+
+export async function importEvents(list: RaceEvent[], keepSynced = false) {
   const known = new Set(state.events.map((e) => e.id));
-  const fresh = list.filter((e) => e.raceId === state.race?.id && !known.has(e.id)).map((e) => ({ ...e, synced: 0 as const }));
+  const fresh = list.filter((e) => e.raceId === state.race?.id && !known.has(e.id)).map((e) => ({ ...e, synced: keepSynced ? e.synced : (0 as const) }));
   if (!fresh.length) return 0;
   await db.putEvents(fresh);
-  set({ events: [...state.events, ...fresh], pending: state.pending + fresh.length });
+  set({ events: [...state.events, ...fresh], pending: state.pending + fresh.filter((e) => !e.synced).length });
   kick();
   return fresh.length;
 }
@@ -149,7 +151,7 @@ function kick() { if (timer) clearTimeout(timer); timer = window.setTimeout(loop
 async function loop() {
   if (timer) clearTimeout(timer);
   let delay = 3000;
-  if (!busy && state.cloud && state.race) {
+  if (!busy && state.cloud && state.race && !isDemo(state.race.id)) {
     busy = true;
     try {
       const race = state.race;

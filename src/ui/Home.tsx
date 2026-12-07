@@ -66,7 +66,7 @@ export function Home() {
         <button className="tile dark" onClick={() => setMode('join')}><span className="ic" aria-hidden>📱</span><div><b>Я судья на точке</b><span>финиш, стрельбище, штрафной круг</span></div></button>
         <button className="tile" onClick={() => { if (race) setRole('chief'); else setMode('create'); }}><span className="ic" aria-hidden>📋</span><div><b>Главный судья</b><span>{race ? `продолжить: ${race.name}` : 'создать гонку, протокол, результаты'}</span></div></button>
         {race && <button className="tile" onClick={() => setMode('create')}><span className="ic" aria-hidden>＋</span><div><b>Новая гонка</b><span>создать другую</span></div></button>}
-        <button className="tile" onClick={async () => { const { race: r, events } = demoRace(newRaceId()); await setRace(r, { publish: true }); await importEvents(events); setMode('join'); setCode(r.id); }}>
+        <button className="tile" onClick={async () => { const { race: r, events } = demoRace('DEMO' + newRaceId().slice(0, 2)); await setRace(r); await importEvents(events, true); setMode('join'); setCode(r.id); }}>
           <span className="ic" aria-hidden>🧪</span><div><b>Демо-гонка</b><span>20 участников, часть уже на финише</span></div>
         </button>
       </div>

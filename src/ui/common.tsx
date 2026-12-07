@@ -31,10 +31,12 @@ export function Keypad({ value, onChange, max = 3, okLabel, onOk, okDisabled }: 
 }
 
 export function SyncPill({ onClick }: { onClick?: () => void }) {
+  const demo = useStore((s) => s.race?.id.startsWith('DEMO'));
   const s = { cloud: useStore((s) => s.cloud), pending: useStore((s) => s.pending), err: useStore((s) => s.syncError), online: useStore((s) => s.online) };
   // коротко, чтобы влезало в шапку телефона 360 px
   let cls = 'ok', txt = '✓ ушло';
-  if (!s.cloud) { cls = 'local'; txt = 'локально'; }
+  if (demo) { cls = 'local'; txt = 'демо'; }
+  else if (!s.cloud) { cls = 'local'; txt = 'локально'; }
   else if (!s.online || (s.err && s.pending)) { cls = 'off'; txt = `нет сети ${s.pending}`; }
   else if (s.pending) { cls = 'wait'; txt = `↑ ${s.pending}`; }
   return <button className={`pill ${cls}`} onClick={onClick} aria-label="Статус отправки">{txt}</button>;
