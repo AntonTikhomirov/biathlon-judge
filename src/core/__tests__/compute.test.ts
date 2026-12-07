@@ -86,3 +86,27 @@ describe('одинаковые номера в разных забегах', () 
     expect(r.rows.find((x) => x.a.group === 'W2')!.flags).toContain('ждём нажатия СТАРТ');
   });
 });
+
+describe('штрафной круг: отметки проездов', () => {
+  it('каждая отметка = один круг, сумма сверяется с промахами после финиша', () => {
+    const fin = d0 + 36000000 + 600000;
+    const base = [ev('shot', 1, { stage: 1, misses: 2 }), ev('shot', 1, { stage: 2, misses: 1 })];
+    const pass = () => ev('penalty', 1, {});
+    const ok = compute(race({ type: 'laps' }), [...base, pass(), pass(), pass(), ev('finish', 1, { t: fin })]).rows[0];
+    expect(ok.laps).toBe(3);
+    expect(ok.total).toBe(600000);
+    expect(ok.flags).toHaveLength(0);
+    const short = compute(race({ type: 'laps' }), [...base, pass(), pass(), ev('finish', 1, { t: fin })]).rows[0];
+    expect(short.total).toBe(600000 + 60000);
+    expect(short.flags.join()).toContain('недобег');
+    const onCourse = compute(race({ type: 'laps' }), [...base, pass()]).rows[0];
+    expect(onCourse.flags).toHaveLength(0);
+    const extra = compute(race({ type: 'laps' }), [...base, pass(), pass(), pass(), pass(), ev('finish', 1, { t: fin })]).rows[0];
+    expect(extra.flags.join()).toContain('кругов 4');
+  });
+  it('удалённая отметка не считается', () => {
+    const p = ev('penalty', 1, {});
+    const r = compute(race({ type: 'laps' }), [p, ev('penalty', 1, {}), ev('void', 1, {}, p.id)]).rows[0];
+    expect(r.laps).toBe(1);
+  });
+});

@@ -1,5 +1,5 @@
 import type ExcelJSType from 'exceljs';
-import { aliveEvents, compute, fmtClock, parseTimeOfDay, roleName, shotsLine } from './compute';
+import { aliveEvents, compute, fmtClock, parseTimeOfDay, penaltyText, roleName, shotsLine } from './compute';
 import type { Athlete, Race, RaceEvent } from './types';
 
 const loadExcel = async (): Promise<typeof ExcelJSType> => ((await import('exceljs')) as any).default ?? (await import('exceljs'));
@@ -156,7 +156,7 @@ export async function exportProtocol(race: Race, events: RaceEvent[], approved =
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Протокол', { pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
   const stages = race.type === 'ski' ? 0 : race.stages;
-  const cols = ['Место', '№', 'ФИО', 'Г.р.', 'Команда', ...(stages ? ['Стрельба', 'Промахи'] : []), ...(race.type !== 'ski' ? ['Штраф'] : []), 'Результат', 'Отставание', 'Примечание'];
+  const cols = ['Место', '№', 'ФИО', 'Г.р.', 'Команда', ...(stages ? ['Стрельба', 'Промахи'] : []), ...(race.type === 'laps' ? ['Штр. круги'] : []), ...(race.type !== 'ski' ? ['Штраф'] : []), 'Результат', 'Отставание', 'Примечание'];
   const stamp = new Date();
   const title = (t: string, size = 12, bold = false) => { const r = ws.addRow([t]); r.font = { size, bold }; ws.mergeCells(r.number, 1, r.number, cols.length); };
   title(race.name, 16, true);
@@ -175,6 +175,7 @@ export async function exportProtocol(race: Race, events: RaceEvent[], approved =
       const row = ws.addRow([
         r.a.ooc ? 'ВК' : r.place ?? '', r.a.bib, r.a.name, r.a.year ?? '', r.a.team ?? '',
         ...(stages ? [shotsLine(r), r.misses] : []),
+        ...(race.type === 'laps' ? [r.laps] : []),
         ...(race.type !== 'ski' ? [r.penaltyMs ? dayFrac(r.penaltyMs) : ''] : []),
         res, r.gap ? dayFrac(r.gap) : '', r.flags.join('; '),
       ]);
@@ -188,7 +189,7 @@ export async function exportProtocol(race: Race, events: RaceEvent[], approved =
   ws.addRow([]);
   ws.addRow(['Главный судья', '', '______________________']);
   ws.addRow(['Главный секретарь', '', '______________________']);
-  const widths: Record<string, number> = { 'Место': 7, '№': 6, 'ФИО': 28, 'Г.р.': 7, 'Команда': 18, 'Стрельба': 11, 'Промахи': 9, 'Штраф': 9, 'Результат': 12, 'Отставание': 12, 'Примечание': 40 };
+  const widths: Record<string, number> = { 'Место': 7, '№': 6, 'ФИО': 28, 'Г.р.': 7, 'Команда': 18, 'Стрельба': 11, 'Промахи': 9, 'Штр. круги': 10, 'Штраф': 9, 'Результат': 12, 'Отставание': 12, 'Примечание': 40 };
   cols.forEach((n, i) => (ws.getColumn(i + 1).width = widths[n]));
 
   // Журнал: все события и правки — аргумент при протесте
@@ -198,7 +199,7 @@ export async function exportProtocol(race: Race, events: RaceEvent[], approved =
   const alive = new Set(aliveEvents(events).map((e) => e.id));
   [...events].sort((a, b) => a.capturedAt + a.clockOffset - (b.capturedAt + b.clockOffset)).forEach((e) => {
     const p = e.payload;
-    const data = e.type === 'finish' ? `финиш ${fmtClock(p.t!)}` : e.type === 'shot' ? `рубеж ${p.stage}: ${p.misses} пр.` : e.type === 'penalty' ? `рубеж ${p.stage}: ${p.laps} кр.` : e.type === 'status' ? `${p.status}${p.reason ? ' — ' + p.reason : ''}` : e.type === 'start' ? `старт ${p.group ?? 'всех'} ${fmtClock(p.t!)}` : `отмена${p.reason ? ' — ' + p.reason : ''}`;
+    const data = e.type === 'finish' ? `финиш ${fmtClock(p.t!)}` : e.type === 'shot' ? `рубеж ${p.stage}: ${p.misses} пр.` : e.type === 'penalty' ? penaltyText(e) : e.type === 'status' ? `${p.status}${p.reason ? ' — ' + p.reason : ''}` : e.type === 'start' ? `старт ${p.group ?? 'всех'} ${fmtClock(p.t!)}` : `отмена${p.reason ? ' — ' + p.reason : ''}`;
     log.addRow([fmtClock(e.capturedAt + e.clockOffset), e.judge || e.deviceId.slice(0, 6), roleName(e.role), e.type, e.bib ?? '', data, e.type === 'void' ? '' : alive.has(e.id) ? 'действует' : 'отменено', e.id, e.supersedes ?? '']);
   });
   [14, 16, 16, 9, 6, 30, 11, 38, 38].forEach((w, i) => (log.getColumn(i + 1).width = w));

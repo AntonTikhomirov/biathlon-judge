@@ -3,6 +3,7 @@ import { Chief } from './ui/Chief';
 import { EntryScreen } from './ui/EntryScreen';
 import { FinishScreen } from './ui/FinishScreen';
 import { Home } from './ui/Home';
+import { PenaltyScreen } from './ui/PenaltyScreen';
 import { StartScreen } from './ui/StartScreen';
 
 export default function App() {
@@ -14,6 +15,6 @@ export default function App() {
   if (role === 'start') return <StartScreen />;
   if (role === 'finish') return <FinishScreen />;
   if (role === 'shooting') return <EntryScreen kind="shot" />;
-  if (role === 'penalty') return <EntryScreen kind="penalty" />;
+  if (role === 'penalty') return <PenaltyScreen />;
   return <Chief />;
 }

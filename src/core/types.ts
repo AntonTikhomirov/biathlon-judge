@@ -42,7 +42,7 @@ export interface RaceEvent {
   role: Role;
   type: EventType;
   bib: number | null;
-  /** finish: t (мс epoch, по серверным часам); shot: stage, misses; penalty: stage, laps; status: status; start: t, group */
+  /** finish: t (мс epoch, по серверным часам); shot: stage, misses; penalty: один проезд штрафного круга (group); старые записи: stage, laps; status: status; start: t, group */
   payload: {
     t?: number;
     stage?: number;

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { akey, aliveEvents, compute, eventTime, fmtClock, pickAthlete, fmtDur, parseTimeOfDay, roleName, shotsLine, type ResultRow } from '../core/compute';
+import { akey, aliveEvents, compute, eventTime, fmtClock, pickAthlete, fmtDur, parseTimeOfDay, penaltyText, roleName, shotsLine, type ResultRow } from '../core/compute';
 import { buildAthletes, downloadTemplate, exportProtocol, FIELD_NAMES, guessMapping, readSheet, type Field, type Sheet as XSheet } from '../core/excel';
 import { addEvent, getState, importEvents, now, reloadCloud, setRace, setRole, syncClock, useStore } from '../core/store';
 import type { Race, RaceEvent, Status } from '../core/types';
@@ -72,7 +72,7 @@ function Results({ race, rows, groups, onOpen }: { race: Race; rows: ResultRow[]
         <div key={g}>
           <div className="grouphdr">{g}</div>
           <table className="res">
-            <thead><tr><th>Место</th><th>№</th><th>ФИО</th><th className="smhide">Команда</th>{race.type !== 'ski' && <th>Стрельба</th>}{race.type !== 'ski' && <th className="smhide">Штраф</th>}<th className="smhide">Финиш</th><th>Результат</th><th>Отст.</th><th className="smhide">Замечания</th></tr></thead>
+            <thead><tr><th>Место</th><th>№</th><th>ФИО</th><th className="smhide">Команда</th>{race.type !== 'ski' && <th>Стрельба</th>}{race.type === 'laps' && <th>Круги</th>}{race.type !== 'ski' && <th className="smhide">Штраф</th>}<th className="smhide">Финиш</th><th>Результат</th><th>Отст.</th><th className="smhide">Замечания</th></tr></thead>
             <tbody>
               {rows.filter((r) => (r.a.group || '—') === g).map((r) => (
                 <tr key={akey(r.a)} className={`click ${r.flags.length ? 'flag' : ''}`} onClick={() => onOpen(akey(r.a))}>
@@ -80,7 +80,7 @@ function Results({ race, rows, groups, onOpen }: { race: Race; rows: ResultRow[]
                   <td className="num">{r.a.bib}</td>
                   <td>{r.a.name}<div className="muted" style={{ fontSize: 13 }}>{r.a.year}</div></td>
                   <td className="smhide">{r.a.team}</td>
-                  {race.type !== 'ski' && <td className="time">{shotsLine(r)}</td>}
+                  {race.type !== 'ski' && <td className="time">{shotsLine(r)}</td>}{race.type === 'laps' && <td className="time" style={{ color: r.finishT && r.laps !== r.misses ? 'var(--bad)' : undefined }}>{r.laps}</td>}
                   {race.type !== 'ski' && <td className="smhide">{r.penaltyMs ? fmtDur(r.penaltyMs, false) : ''}</td>}
                   <td className="smhide">{r.finishT ? fmtClock(r.finishT) : ''}</td>
                   <td className="time">{r.status === 'OK' ? fmtDur(r.total, tenths) : r.status === 'RUN' ? <span className="muted">на трассе</span> : <b>{r.status}</b>}</td>
@@ -125,7 +125,7 @@ function describe(e: RaceEvent): string {
   switch (e.type) {
     case 'finish': return `финиш ${fmtClock(p.t!)}${e.bib == null ? ' без №' : ''}`;
     case 'shot': return `рубеж ${p.stage}: ${p.misses} пр.`;
-    case 'penalty': return `рубеж ${p.stage}: ${p.laps} кр.`;
+    case 'penalty': return penaltyText(e);
     case 'status': return `статус ${p.status}`;
     case 'start': return `старт ${p.group ?? 'всех'} ${fmtClock(p.t!)}`;
     default: return `отмена${p.reason ? ` (${p.reason})` : ''}`;

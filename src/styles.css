@@ -235,3 +235,5 @@ label.big, label.sbtn { cursor: pointer; }
 .xbtn { flex: 0 0 auto; width: 56px; height: 56px; border-radius: 14px; border: 2px solid var(--line); background: var(--paper); font-size: 26px; font-weight: 900; }
 .xbtn:active { background: #fff; color: #000; }
 .sheetlbl { font-weight: 800; color: var(--muted); font-size: 15px; margin: 4px 4px -2px; }
+.finishbtn:disabled { background: #22262b; color: #6b747d; box-shadow: none; }
+.finishbtn.warnbtn { background: var(--warn); box-shadow: 0 6px 0 #a88a00; }

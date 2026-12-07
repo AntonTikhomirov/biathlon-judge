@@ -86,7 +86,8 @@ export interface ResultRow {
   startT: number | null;
   finishT: number | null;
   shots: (number | null)[];
-  laps: (number | null)[];
+  /** штрафные круги: сколько раз судья отметил проезд номера (сумма всех отметок) */
+  laps: number;
   misses: number;
   penaltyMs: number;
   total: number | null;
@@ -142,7 +143,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
     const push = (m: Map<string, RaceEvent[]>, kk: string) => { const a = m.get(kk) ?? []; a.push(e); m.set(kk, a); };
     if (e.type === 'finish') push(finishes, k);
     else if (e.type === 'shot') push(shots, `${k}:${e.payload.stage}`);
-    else if (e.type === 'penalty') push(pens, `${k}:${e.payload.stage}`);
+    else if (e.type === 'penalty') push(pens, k);
     else if (e.type === 'status') push(statuses, k);
   }
   unassigned.sort((a, b) => (a.payload.t ?? 0) - (b.payload.t ?? 0));
@@ -175,7 +176,6 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
     }
     const finishT = fin.length ? fin[0].payload.t! : null;
     const shotArr: (number | null)[] = [];
-    const lapArr: (number | null)[] = [];
     for (let s = 1; s <= stages; s++) {
       const sh = shots.get(`${k}:${s}`) ?? [];
       const vals = new Set(sh.map((x) => x.payload.misses));
@@ -184,20 +184,16 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
         flags.push(`рубеж ${s}: расхождение`);
       }
       shotArr.push(sh.length ? latest(sh)!.payload.misses! : null);
-      const pl = pens.get(`${k}:${s}`) ?? [];
-      lapArr.push(pl.length ? latest(pl)!.payload.laps! : null);
     }
+    // Каждая отметка судьи на штрафном круге = один проезд (старые записи «рубеж: N кругов» считаются как N)
+    const lapsDone = (pens.get(k) ?? []).reduce((t, e) => t + (e.payload.laps ?? 1), 0);
     const misses = shotArr.reduce<number>((t, x) => t + (x ?? 0), 0);
     let penaltyMs = 0;
     if (race.type === 'time') penaltyMs = misses * race.penaltySec * 1000;
-    if (race.type === 'laps') {
-      shotArr.forEach((m, i) => {
-        const l = lapArr[i];
-        if (m == null) return;
-        if (l == null) { if (m > 0 && finishT) flags.push(`рубеж ${i + 1}: нет данных штрафного круга`); return; }
-        if (l < m) { penaltyMs += (m - l) * race.missedLapSec * 1000; flags.push(`рубеж ${i + 1}: недобег ${m - l} кр.`); }
-        if (l > m) flags.push(`рубеж ${i + 1}: кругов больше, чем промахов`);
-      });
+    if (race.type === 'laps' && finishT) {
+      // сверяем только после финиша: пока спортсмен на трассе, круги ещё набираются
+      if (lapsDone < misses) { penaltyMs += (misses - lapsDone) * race.missedLapSec * 1000; flags.push(`недобег штрафных кругов: ${misses - lapsDone} (кругов ${lapsDone}, промахов ${misses})`); }
+      if (lapsDone > misses) flags.push(`кругов ${lapsDone}, а промахов ${misses}`);
     }
     let status: ResultRow['status'] = st && st.payload.status !== 'OK' ? st.payload.status! : finishT ? 'OK' : 'RUN';
     const startT = startFor(a);
@@ -218,7 +214,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
       if (fl.length) problems.push({ key: 'fl' + k, level: 'warn', bib: a.bib, ak: k, text: `№${a.bib} ${a.name}: ${fl.join('; ')}`, eventIds: [] });
     }
     if (status === 'RUN' && !finishT) status = 'RUN';
-    return { a, status, startT, finishT, shots: shotArr, laps: lapArr, misses, penaltyMs, total, place: null, gap: null, flags };
+    return { a, status, startT, finishT, shots: shotArr, laps: lapsDone, misses, penaltyMs, total, place: null, gap: null, flags };
   });
 
   const groups = [...new Set(race.athletes.map((a) => a.group || '—'))];
@@ -244,6 +240,11 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
 
 export function roleName(r: string): string {
   return ({ start: 'старт', finish: 'финиш', shooting: 'стрельбище', penalty: 'штрафной круг', chief: 'главный судья' } as Record<string, string>)[r] ?? r;
+}
+
+/** Текст записи для журналов */
+export function penaltyText(e: RaceEvent): string {
+  return e.payload.stage != null && e.payload.laps != null ? `рубеж ${e.payload.stage}: ${e.payload.laps} кр.` : 'проезд штрафного круга';
 }
 
 export function shotsLine(r: ResultRow): string {
