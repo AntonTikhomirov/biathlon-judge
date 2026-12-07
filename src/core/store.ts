@@ -19,6 +19,7 @@ export interface State {
   clockOffset: number;
   clockRtt: number | null;
   clockAt: number | null;
+  clockJump: boolean; // системные часы прыгнули после последней сверки
 }
 
 const ls = localStorage;
@@ -41,6 +42,7 @@ let state: State = {
   clockOffset: Number(ls.getItem('clock_offset') || 0),
   clockRtt: null,
   clockAt: Number(ls.getItem('clock_at')) || null,
+  clockJump: false,
 };
 const subs = new Set<() => void>();
 function set(p: Partial<State>) {
@@ -67,7 +69,9 @@ export async function init() {
     events = race ? await db.eventsOf(raceId) : [];
   }
   set({ ready: true, storage: db.kind, race, events, pending: events.filter((e) => !e.synced).length });
-  window.addEventListener('online', () => { set({ online: true }); kick(); });
+  window.addEventListener('online', () => { set({ online: true }); kick(); syncClock(); });
+  setInterval(() => { if (navigator.onLine) syncClock(); }, 5 * 60000);
+  watchClockJumps();
   window.addEventListener('offline', () => set({ online: false }));
   document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
   loop();
@@ -193,14 +197,37 @@ async function loop() {
   timer = window.setTimeout(loop, delay);
 }
 
+let clockBusy = false;
 export async function syncClock() {
-  if (!state.cloud) return;
+  if (!state.cloud || clockBusy) return;
+  clockBusy = true;
   const r = await cloudApi.measureOffset().catch(() => null);
+  clockBusy = false;
   if (r) {
     ls.setItem('clock_offset', String(r.offset));
     ls.setItem('clock_at', String(Date.now()));
-    set({ clockOffset: r.offset, clockRtt: r.rtt, clockAt: Date.now() });
+    set({ clockOffset: r.offset, clockRtt: r.rtt, clockAt: Date.now(), clockJump: false });
   }
+}
+
+/** Ловим перевод системных часов Android посреди гонки: сравниваем ход Date.now с монотонным performance.now. */
+function watchClockJumps() {
+  let wall = Date.now(), mono = performance.now();
+  setInterval(() => {
+    const w = Date.now(), m = performance.now();
+    const drift = (w - wall) - (m - mono);
+    wall = w; mono = m;
+    // при видимой вкладке оба счётчика идут одинаково; расхождение > 0,5 с — часы перевели
+    if (!document.hidden && Math.abs(drift) > 500) {
+      set({ clockJump: true });
+      syncClock();
+    }
+  }, 2000);
+}
+
+/** Часы сверены и сверка свежая (до 30 мин) */
+export function clockOk(s: State): boolean {
+  return !!s.clockAt && !s.clockJump && Date.now() - s.clockAt < 30 * 60000;
 }
 
 export function newRaceId(): string {

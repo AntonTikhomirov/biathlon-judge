@@ -1,6 +1,6 @@
 export type RaceType = 'ski' | 'laps' | 'time';
 export type StartMode = 'individual' | 'mass';
-export type Role = 'finish' | 'shooting' | 'penalty' | 'chief';
+export type Role = 'start' | 'finish' | 'shooting' | 'penalty' | 'chief';
 export type Status = 'DNS' | 'DNF' | 'DSQ' | 'OK';
 
 export interface Athlete {

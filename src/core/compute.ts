@@ -128,10 +128,18 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
   for (const u of unassigned) problems.push({ key: 'ua' + u.id, level: 'warn', bib: null, text: `Финишная отметка ${fmtClock(u.payload.t!)} без номера`, eventIds: [u.id] });
 
   const d0 = dayStart(race.date);
+  // Ноль гонки: нажатие СТАРТ (судья на старте или главный). Для раздельного старта
+  // остальным прибавляется интервал по протоколу относительно первого в группе/гонке.
+  const anchorFor = (group: string) => latest(starts.filter((s) => s.payload.group === group)) ?? latest(starts.filter((s) => !s.payload.group));
+  const firstMs = (group: string | null) => Math.min(...race.athletes.filter((a) => (group == null || a.group === group) && a.startMs != null).map((a) => a.startMs!));
   const startFor = (a: Athlete): number | null => {
-    if (race.startMode === 'individual') return a.startMs != null ? d0 + a.startMs : null;
-    const g = latest(starts.filter((s) => s.payload.group === a.group)) ?? latest(starts.filter((s) => !s.payload.group));
-    return g?.payload.t ?? null;
+    const anc = anchorFor(a.group);
+    if (race.startMode === 'individual') {
+      if (a.startMs == null) return null;
+      if (!anc) return d0 + a.startMs; // старта ещё не нажимали — по протоколу
+      return anc.payload.t! + (a.startMs - firstMs(anc.payload.group ?? null));
+    }
+    return anc?.payload.t ?? null;
   };
 
   const stages = race.type === 'ski' ? 0 : race.stages;
@@ -213,7 +221,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
 }
 
 export function roleName(r: string): string {
-  return ({ finish: 'финиш', shooting: 'стрельбище', penalty: 'штрафной круг', chief: 'главный судья' } as Record<string, string>)[r] ?? r;
+  return ({ start: 'старт', finish: 'финиш', shooting: 'стрельбище', penalty: 'штрафной круг', chief: 'главный судья' } as Record<string, string>)[r] ?? r;
 }
 
 export function shotsLine(r: ResultRow): string {

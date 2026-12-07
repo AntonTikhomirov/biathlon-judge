@@ -50,3 +50,18 @@ describe('compute', () => {
     expect(parseTimeOfDay('9.05')).toBe(32700000);
   });
 });
+
+describe('единое стартовое время', () => {
+  it('раздельный старт считается от нажатия СТАРТ плюс интервал протокола', () => {
+    const T0 = d0 + 36000000 + 2500; // стартёр нажал на 2,5 с позже протокольного 10:00:00
+    const r = compute(race({ type: 'ski' }), [
+      { ...ev('start', null, { t: T0, group: null }), role: 'start' },
+      ev('finish', 2, { t: T0 + 30000 + 600000 }),
+    ]);
+    expect(r.rows.find((x) => x.a.bib === 2)!.total).toBe(600000);
+  });
+  it('без нажатия СТАРТ — время по протоколу', () => {
+    const r = compute(race({ type: 'ski' }), [ev('finish', 1, { t: d0 + 36000000 + 500000 })]);
+    expect(r.rows.find((x) => x.a.bib === 1)!.total).toBe(500000);
+  });
+});

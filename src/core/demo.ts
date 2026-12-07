@@ -17,7 +17,7 @@ export function demoRace(id: string, judge = 'демо'): { race: Race; events: 
   const events: RaceEvent[] = [];
   let k = 0;
   const ev = (role: RaceEvent['role'], type: RaceEvent['type'], bib: number | null, payload: RaceEvent['payload'], at: number): RaceEvent =>
-    ({ id: `demo-${id}-${k++}`, raceId: id, deviceId: `demo-${role}`, judge: { finish: 'Сергеев', shooting: 'Ахметова', penalty: 'Ким', chief: judge }[role], role, type, bib, payload, capturedAt: at, clockOffset: 0, supersedes: null, synced: 1 });
+    ({ id: `demo-${id}-${k++}`, raceId: id, deviceId: `demo-${role}`, judge: { start: 'Стартёр', finish: 'Сергеев', shooting: 'Ахметова', penalty: 'Ким', chief: judge }[role], role, type, bib, payload, capturedAt: at, clockOffset: 0, supersedes: null, synced: 1 });
   // первые 12 прошли обе стрельбы, 9 финишировали
   athletes.slice(0, 14).forEach((a, i) => {
     const s = d0 + a.startMs!;

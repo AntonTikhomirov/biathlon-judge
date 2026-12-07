@@ -4,6 +4,7 @@ import { importEvents, joinRace, newRaceId, setRace, setRole, useStore } from '.
 import type { Race, RaceType, Role } from '../core/types';
 
 const ROLES: { role: Role; ic: string; name: string; desc: string }[] = [
+  { role: 'start', ic: '🚦', name: 'Старт', desc: 'одно нажатие — ноль гонки для всех' },
   { role: 'finish', ic: '🏁', name: 'Финиш', desc: 'отметки времени и номера' },
   { role: 'shooting', ic: '🎯', name: 'Стрельбище', desc: 'промахи на каждом рубеже' },
   { role: 'penalty', ic: '🔁', name: 'Штрафной круг', desc: 'пройденные штрафные круги' },
@@ -47,7 +48,7 @@ export function Home() {
         <h2>Ваша точка</h2>
         <div className="tiles">
           {ROLES.map((r) => (
-            <button key={r.role} className="tile" disabled={busy || code.trim().length < 4 || (r.role !== 'finish' && raceOk && race!.type === 'ski') || (r.role === 'penalty' && raceOk && race!.type !== 'laps')} onClick={() => pick(r.role)}>
+            <button key={r.role} className="tile" disabled={busy || code.trim().length < 4 || (r.role !== 'finish' && r.role !== 'start' && raceOk && race!.type === 'ski') || (r.role === 'penalty' && raceOk && race!.type !== 'laps')} onClick={() => pick(r.role)}>
               <span className="ic" aria-hidden>{r.ic}</span><div><b>{r.name}</b><span>{r.desc}</span></div>
             </button>
           ))}
@@ -63,7 +64,7 @@ export function Home() {
       <h1>Судья. Биатлон</h1>
       <p className="sub">Электронный дубль бумажного протокола: результаты сразу после финиша.</p>
       <div className="tiles">
-        <button className="tile dark" onClick={() => setMode('join')}><span className="ic" aria-hidden>📱</span><div><b>Я судья на точке</b><span>финиш, стрельбище, штрафной круг</span></div></button>
+        <button className="tile dark" onClick={() => setMode('join')}><span className="ic" aria-hidden>📱</span><div><b>Я судья на точке</b><span>старт, финиш, стрельбище, штрафной круг</span></div></button>
         <button className="tile" onClick={() => { if (race) setRole('chief'); else setMode('create'); }}><span className="ic" aria-hidden>📋</span><div><b>Главный судья</b><span>{race ? `продолжить: ${race.name}` : 'создать гонку, протокол, результаты'}</span></div></button>
         {race && <button className="tile" onClick={() => setMode('create')}><span className="ic" aria-hidden>＋</span><div><b>Новая гонка</b><span>создать другую</span></div></button>}
         <button className="tile" onClick={async () => { const { race: r, events } = demoRace('DEMO' + newRaceId().slice(0, 2)); await setRace(r); await importEvents(events, true); setMode('join'); setCode(r.id); }}>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { fmtClock, roleName } from '../core/compute';
-import { getState, now, setRace, setRole, syncClock, useStore } from '../core/store';
+import { clockOk, getState, now, setRace, setRole, syncClock, useStore } from '../core/store';
 
 export const buzz = (ms: number | number[] = 40) => { try { navigator.vibrate?.(ms); } catch { /* нет вибро */ } };
 
@@ -45,7 +45,9 @@ export function SyncPill({ onClick }: { onClick?: () => void }) {
 export function Clock() {
   const [, setT] = useState(0);
   useEffect(() => { const i = setInterval(() => setT((x) => x + 1), 250); return () => clearInterval(i); }, []);
-  return <span className="clock">{fmtClock(now(), false)}</span>;
+  const s = getState();
+  const bad = s.cloud && !s.race?.id.startsWith('DEMO') && !clockOk(s);
+  return <span className={`clock ${bad ? 'bad' : ''}`} title={bad ? 'Часы не сверены с сервером' : 'Часы сверены'}>{bad && '⚠ '}{fmtClock(now(), false)}</span>;
 }
 
 export function Sheet({ title, children, onClose }: { title?: string; children: ReactNode; onClose: () => void }) {
@@ -108,6 +110,7 @@ export function JudgeMenu({ onClose }: { onClose: () => void }) {
       <p>Гонка <b>{s.race?.id}</b> · {s.race?.name}<br />Роль: <b>{roleName(s.role ?? '')}</b>{s.judge && <> · {s.judge}</>}</p>
       <p className="muted" style={{ fontSize: 15 }}>
         {s.cloud ? <>Не отправлено: <b>{s.pending}</b>{s.lastSyncAt && <> · связь {fmtClock(s.lastSyncAt, false)}</>}{s.syncError && <> · ошибка: {s.syncError}</>}</> : 'Облако не настроено: данные только на этом телефоне.'}<br />
+        {s.cloud && !clockOk(s) && <b style={{ color: 'var(--bad)' }}>Часы не сверены{s.clockJump ? ' (системное время на телефоне перевели)' : ''}. Нажмите «Сверить часы», когда есть сеть.<br /></b>}
         Часы: поправка {s.clockOffset > 0 ? '+' : ''}{(s.clockOffset / 1000).toFixed(2)} с{age != null ? `, замер ${age} мин назад` : ', замера ещё не было'}{s.clockRtt != null && `, задержка ${s.clockRtt} мс`}<br />
         Хранилище: {s.storage === 'indexeddb' ? 'память телефона (переживёт выключение)' : 'ВРЕМЕННОЕ (данные пропадут при закрытии!)'}
       </p>

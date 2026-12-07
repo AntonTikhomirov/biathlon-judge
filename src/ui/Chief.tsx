@@ -25,7 +25,7 @@ export function Chief() {
         <div className="title">{race.name || 'Гонка'} <small>код {race.id} · финишировали {finished} из {race.athletes.length}</small></div>
         <SyncPill />
         <span style={{ color: '#fff' }}><Clock /></span>
-        {race.startMode === 'mass' && <button className="tbtn go" onClick={() => setStartSheet(true)}>СТАРТ</button>}
+        <button className="tbtn go" onClick={() => setStartSheet(true)}>СТАРТ</button>
         <button className="tbtn" onClick={() => exportProtocol(race, events)}>Excel</button>
         <button className="tbtn" onClick={() => setRole(null)}>Выход</button>
       </div>
@@ -223,10 +223,10 @@ function Link({ race, events }: { race: Race; events: RaceEvent[] }) {
   const [sbUrl, setSbUrl] = useState(localStorage.getItem('sb_url') ?? '');
   const [sbKey, setSbKey] = useState(localStorage.getItem('sb_key') ?? '');
   const devices = useMemo(() => {
-    const m = new Map<string, { judge: string; role: string; n: number; last: number; pending: number }>();
+    const m = new Map<string, { judge: string; role: string; n: number; last: number; pending: number; offset: number }>();
     for (const e of events) {
-      const d = m.get(e.deviceId) ?? { judge: e.judge, role: e.role, n: 0, last: 0, pending: 0 };
-      d.n++; d.last = Math.max(d.last, e.capturedAt + e.clockOffset); d.judge = e.judge || d.judge; d.role = e.role;
+      const d = m.get(e.deviceId) ?? { judge: e.judge, role: e.role, n: 0, last: 0, pending: 0, offset: e.clockOffset };
+      d.n++; if (e.capturedAt + e.clockOffset >= d.last) d.offset = e.clockOffset; d.last = Math.max(d.last, e.capturedAt + e.clockOffset); d.judge = e.judge || d.judge; d.role = e.role;
       if (!e.synced) d.pending++;
       m.set(e.deviceId, d);
     }
@@ -244,8 +244,8 @@ function Link({ race, events }: { race: Race; events: RaceEvent[] }) {
       <div>
         <h3>Устройства</h3>
         {devices.length === 0 && <p className="muted">Записей от судей пока нет.</p>}
-        <table className="res"><thead><tr><th>Судья</th><th>Точка</th><th>Записей</th><th>Последняя</th></tr></thead>
-          <tbody>{devices.map(([id, d]) => <tr key={id}><td>{d.judge || id.slice(0, 6)}{id === s.deviceId && ' (вы)'}</td><td>{roleName(d.role)}</td><td>{d.n}</td><td>{fmtClock(d.last, false)} <span className="muted">({Math.round((now() - d.last) / 60000)} мин)</span></td></tr>)}</tbody>
+        <table className="res"><thead><tr><th>Судья</th><th>Точка</th><th>Записей</th><th>Последняя</th><th>Поправка часов</th></tr></thead>
+          <tbody>{devices.map(([id, d]) => <tr key={id}><td>{d.judge || id.slice(0, 6)}{id === s.deviceId && ' (вы)'}</td><td>{roleName(d.role)}</td><td>{d.n}</td><td>{fmtClock(d.last, false)} <span className="muted">({Math.round((now() - d.last) / 60000)} мин)</span></td><td style={{ color: Math.abs(d.offset) > 2000 ? 'var(--bad)' : undefined }}>{d.offset === 0 ? 'не сверены?' : `${(d.offset / 1000).toFixed(2)} с`}</td></tr>)}</tbody>
         </table>
         <h3>Часы</h3>
         <p>Поправка этого устройства: {(s.clockOffset / 1000).toFixed(2)} с{s.clockRtt != null && `, задержка ${s.clockRtt} мс`}. {s.cloud && <button className="sbtn" onClick={() => syncClock()}>Сверить</button>}</p>
@@ -295,8 +295,8 @@ function StartSheet({ race, events, onClose }: { race: Race; events: RaceEvent[]
   const [manual, setManual] = useState('');
   const go = async (group: string | null, t = now()) => { await addEvent({ role: 'chief', type: 'start', bib: null, payload: { t, group }, supersedes: null }); };
   return (
-    <Sheet title="Общий старт" onClose={onClose}>
-      <p>Нажмите в момент старта. Время можно поправить: отмените и введите вручную.</p>
+    <Sheet title={race.startMode === 'mass' ? 'Общий старт' : 'Старт первого участника'} onClose={onClose}>
+      <p>Нажмите в момент старта{race.startMode === 'individual' ? ' первого участника: остальным время старта считается по интервалам протокола' : ''}. Обычно это делает судья на старте со своего телефона. Время можно поправить: отмените и введите вручную.</p>
       <button className="big go" style={{ minHeight: 88, fontSize: 28 }} onClick={() => go(null)}>СТАРТ — все группы</button>
       {groups.length > 1 && groups.map((g) => <button key={g} className="big" onClick={() => go(g)}>Старт: {g}</button>)}
       <div className="field"><label>Или время старта вручную, чч:мм:сс</label>

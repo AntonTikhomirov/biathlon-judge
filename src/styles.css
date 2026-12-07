@@ -166,3 +166,12 @@ select option { background: var(--paper); }
 .sbtn { color: var(--ink); }
 .sbtn.danger { color: var(--bad); }
 label.big, label.sbtn { cursor: pointer; }
+.clock.bad { color: #000; background: var(--bad); border-radius: 8px; padding: 2px 6px; }
+.startinfo { flex: 1 1 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.startinfo .lbl { color: var(--muted); font-weight: 700; font-size: 17px; }
+.startinfo .big1 { font-size: 40px; font-weight: 900; line-height: 1.1; }
+.startinfo .big1 span { display: block; font-size: 22px; font-weight: 700; }
+.startinfo .hint { color: var(--muted); font-size: 17px; margin: 4px 0 0; }
+.stopwatch { font-size: clamp(56px, 18vw, 96px); font-weight: 900; line-height: 1; letter-spacing: 1px; }
+.nextlist { display: flex; flex-direction: column; gap: 6px; }
+.nextlist .t { font-size: 26px; font-weight: 900; }
