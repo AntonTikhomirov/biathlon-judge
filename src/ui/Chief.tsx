@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { aliveEvents, compute, fmtClock, fmtDur, parseTimeOfDay, roleName, shotsLine, type ResultRow } from '../core/compute';
+import { akey, aliveEvents, compute, eventTime, fmtClock, pickAthlete, fmtDur, parseTimeOfDay, roleName, shotsLine, type ResultRow } from '../core/compute';
 import { buildAthletes, downloadTemplate, exportProtocol, FIELD_NAMES, guessMapping, readSheet, type Field, type Sheet as XSheet } from '../core/excel';
 import { addEvent, getState, importEvents, now, reloadCloud, setRace, setRole, syncClock, useStore } from '../core/store';
 import type { Race, RaceEvent, Status } from '../core/types';
@@ -13,7 +13,7 @@ export function Chief() {
   const race = useStore((s) => s.race)!;
   const events = useStore((s) => s.events);
   const [tab, setTab] = useState<Tab>(race.athletes.length ? 'res' : 'ath');
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [startSheet, setStartSheet] = useState(false);
   const c = useMemo(() => compute(race, events), [race, events]);
   const errs = c.problems.filter((p) => p.level === 'error').length;
@@ -44,13 +44,13 @@ export function Chief() {
         {tab === 'race' && <RaceSettings race={race} />}
         {tab === 'link' && <Link race={race} events={events} />}
       </div>
-      {open != null && <AthleteSheet race={race} bib={open} row={c.rows.find((r) => r.a.bib === open)} events={events} onClose={() => setOpen(null)} />}
+      {open != null && <AthleteSheet race={race} ak={open} row={c.rows.find((r) => akey(r.a) === open)} events={events} onClose={() => setOpen(null)} />}
       {startSheet && <StartSheet race={race} events={events} onClose={() => setStartSheet(false)} />}
     </div>
   );
 }
 
-function Results({ race, rows, groups, onOpen }: { race: Race; rows: ResultRow[]; groups: string[]; onOpen: (b: number) => void }) {
+function Results({ race, rows, groups, onOpen }: { race: Race; rows: ResultRow[]; groups: string[]; onOpen: (k: string) => void }) {
   if (!race.athletes.length) return <p>Стартовый протокол пуст. Загрузите его на вкладке «Участники».</p>;
   const tenths = race.rounding === 'tenth';
   return (
@@ -62,8 +62,8 @@ function Results({ race, rows, groups, onOpen }: { race: Race; rows: ResultRow[]
             <thead><tr><th>Место</th><th>№</th><th>ФИО</th><th>Команда</th>{race.type !== 'ski' && <th>Стрельба</th>}{race.type !== 'ski' && <th>Штраф</th>}<th>Финиш</th><th>Результат</th><th>Отст.</th><th>Замечания</th></tr></thead>
             <tbody>
               {rows.filter((r) => (r.a.group || '—') === g).map((r) => (
-                <tr key={r.a.bib} className={`click ${r.flags.length ? 'flag' : ''}`} onClick={() => onOpen(r.a.bib)}>
-                  <td className="num">{r.place ?? ''}</td>
+                <tr key={akey(r.a)} className={`click ${r.flags.length ? 'flag' : ''}`} onClick={() => onOpen(akey(r.a))}>
+                  <td className="num">{r.a.ooc ? 'ВК' : r.place ?? ''}</td>
                   <td className="num">{r.a.bib}</td>
                   <td>{r.a.name}<div className="muted" style={{ fontSize: 13 }}>{r.a.year}</div></td>
                   <td>{r.a.team}</td>
@@ -83,7 +83,7 @@ function Results({ race, rows, groups, onOpen }: { race: Race; rows: ResultRow[]
   );
 }
 
-function Problems({ c, events, onOpen }: { c: ReturnType<typeof compute>; events: RaceEvent[]; onOpen: (b: number) => void }) {
+function Problems({ c, events, onOpen }: { c: ReturnType<typeof compute>; events: RaceEvent[]; onOpen: (k: string) => void }) {
   if (!c.problems.length) return <p style={{ fontSize: 18 }}>✓ Расхождений нет.</p>;
   const byId = new Map(events.map((e) => [e.id, e]));
   return (
@@ -92,7 +92,7 @@ function Problems({ c, events, onOpen }: { c: ReturnType<typeof compute>; events
       {[...c.problems].sort((a, b) => (a.level === b.level ? 0 : a.level === 'error' ? -1 : 1)).map((p) => (
         <div key={p.key} className={`problem ${p.level}`}>
           <div className="tx">{p.level === 'error' ? '⛔ ' : '⚠️ '}{p.text}</div>
-          {p.bib != null && c.rows.some((r) => r.a.bib === p.bib) && <button className="sbtn" onClick={() => onOpen(p.bib!)}>Открыть №{p.bib}</button>}
+          {p.ak && <button className="sbtn" onClick={() => onOpen(p.ak!)}>Открыть №{p.bib}</button>}
           {p.eventIds.length > 1 && p.eventIds.map((id) => {
             const e = byId.get(id)!;
             return <button key={id} className="sbtn danger" onClick={() => voidEvent(e)}>Отменить {describe(e)}</button>;
@@ -185,11 +185,12 @@ function Athletes({ race }: { race: Race }) {
               </div>
             ))}
           </div>
-          <p>Найдено участников: <b>{preview.athletes.length}</b>{preview.errors.length > 0 && <>, замечаний: <b>{preview.errors.length}</b></>}</p>
+          <p>Найдено участников: <b>{preview.athletes.length}</b>{preview.waves > 1 && <>, групп/забегов: <b>{preview.waves}</b> ({[...new Set(preview.athletes.map((a) => a.group))].join('; ')})</>}{preview.athletes.some((a) => a.ooc) && <>, вне конкурса: <b>{preview.athletes.filter((a) => a.ooc).length}</b></>}{preview.errors.length > 0 && <>, замечаний: <b>{preview.errors.length}</b></>}</p>
+          {preview.relativeStart && <p>Время старта в файле — интервалы от первого старта (00:30, 01:00…). Ноль гонки задаёт судья на старте кнопкой СТАРТ{preview.waves > 1 ? ', отдельно для каждого забега' : ''}.</p>}
           {preview.errors.slice(0, 10).map((e, i) => <div key={i} style={{ color: 'var(--bad)', fontWeight: 700 }}>{e}</div>)}
           {race.startMode === 'individual' && map.start == null && <div style={{ color: 'var(--bad)', fontWeight: 700 }}>Раздельный старт, но колонка времени старта не выбрана.</div>}
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-            <button className="big go" disabled={!preview.athletes.length} onClick={async () => { await setRace({ ...race, athletes: preview.athletes, updatedAt: Date.now() }, { publish: true }); setSheet(null); }}>Принять и раздать судьям</button>
+            <button className="big go" disabled={!preview.athletes.length} onClick={async () => { await setRace({ ...race, athletes: preview.athletes, relativeStart: preview.relativeStart, updatedAt: Date.now() }, { publish: true }); setSheet(null); }}>Принять и раздать судьям</button>
             <button className="big" onClick={() => setSheet(null)}>Отмена</button>
           </div>
         </div>
@@ -259,13 +260,16 @@ function Link({ race, events }: { race: Race; events: RaceEvent[] }) {
   );
 }
 
-function AthleteSheet({ race, bib, row, events, onClose }: { race: Race; bib: number; row?: ResultRow; events: RaceEvent[]; onClose: () => void }) {
-  const a = race.athletes.find((x) => x.bib === bib);
-  const mine = aliveEvents(events).filter((e) => e.bib === bib).sort((x, y) => x.capturedAt - y.capturedAt);
+function AthleteSheet({ race, ak, row, events, onClose }: { race: Race; ak: string; row?: ResultRow; events: RaceEvent[]; onClose: () => void }) {
+  const a = race.athletes.find((x) => akey(x) === ak);
+  const bib = a?.bib ?? 0;
+  const alive = aliveEvents(events);
+  const starts = alive.filter((e) => e.type === 'start');
+  const mine = alive.filter((e) => e.bib === bib && e.type !== 'start' && pickAthlete(race, starts, bib, e.payload.group, eventTime(e)).a === a).sort((x, y) => x.capturedAt - y.capturedAt);
   const [ft, setFt] = useState('');
-  const setStatus = (s: Status) => addEvent({ role: 'chief', type: 'status', bib, payload: { status: s }, supersedes: null });
+  const setStatus = (s: Status) => addEvent({ role: 'chief', type: 'status', bib, payload: { status: s, group: a?.group }, supersedes: null });
   return (
-    <Sheet title={`№${bib} ${a?.name ?? ''}`} onClose={onClose}>
+    <Sheet title={`№${bib} ${a?.name ?? ''}${a?.ooc ? ' (вне конкурса)' : ''}`} onClose={onClose}>
       {row && <p>{a?.group} · {row.status === 'OK' ? `результат ${fmtDur(row.total, race.rounding === 'tenth')}` : row.status === 'RUN' ? 'на трассе' : row.status}{race.type !== 'ski' && ` · стрельба ${shotsLine(row)}`}</p>}
       {row?.flags.length ? <div className="note">{row.flags.join('; ')}</div> : null}
       <div className="seg">
@@ -282,7 +286,7 @@ function AthleteSheet({ race, bib, row, events, onClose }: { race: Race; bib: nu
       <div className="field"><label>Добавить финиш вручную (с секундомера), чч:мм:сс.д</label>
         <div style={{ display: 'flex', gap: 8 }}>
           <input value={ft} onChange={(e) => setFt(e.target.value)} placeholder="11:42:07.3" style={{ flex: 1 }} />
-          <button className="sbtn" disabled={parseTimeOfDay(ft) == null} onClick={async () => { const ms = parseTimeOfDay(ft)!; await addEvent({ role: 'chief', type: 'finish', bib, payload: { t: new Date(`${race.date}T00:00:00`).getTime() + ms, reason: 'вручную' }, supersedes: null }); setFt(''); }}>Добавить</button>
+          <button className="sbtn" disabled={parseTimeOfDay(ft) == null} onClick={async () => { const ms = parseTimeOfDay(ft)!; await addEvent({ role: 'chief', type: 'finish', bib, payload: { t: new Date(`${race.date}T00:00:00`).getTime() + ms, reason: 'вручную', group: a?.group }, supersedes: null }); setFt(''); }}>Добавить</button>
         </div>
       </div>
     </Sheet>

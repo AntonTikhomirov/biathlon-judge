@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
-import { aliveEvents, fmtClock } from '../core/compute';
+import { aliveEvents, eventTime, fmtClock, pickAthlete } from '../core/compute';
 import { addEvent, now, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
-import { buzz, JudgeBar, Keypad, Sheet, useToast, useWakeLock } from './common';
+import { AthleteLine, buzz, JudgeBar, Keypad, Sheet, useAthletePick, useToast, useWakeLock, WaveSwitch } from './common';
 
 /**
  * Финиш. Два сценария на одном экране:
@@ -26,14 +26,12 @@ export function FinishScreen() {
   const mine = useMemo(() => alive.filter((e) => e.type === 'finish' && e.deviceId === deviceId).sort((a, b) => b.payload.t! - a.payload.t!), [alive, deviceId]);
   const unassigned = mine.filter((e) => e.bib == null);
   const oldestUn = unassigned[unassigned.length - 1];
-  const finishedBy = useMemo(() => {
-    const m = new Map<number, number>();
-    alive.forEach((e) => { if (e.type === 'finish' && e.bib != null) m.set(e.bib, e.payload.t!); });
-    return m;
-  }, [alive]);
+  const starts = useMemo(() => alive.filter((e) => e.type === 'start'), [alive]);
 
   const bib = buf ? Number(buf) : null;
-  const ath = bib != null ? race.athletes.find((a) => a.bib === bib) : undefined;
+  const pick = useAthletePick(bib);
+  const ath = pick.a;
+  const doneAt = alive.find((e) => e.type === 'finish' && pick.owns(e))?.payload.t;
   const target = sel ?? oldestUn ?? null;
 
   const onFinish = async () => {
@@ -43,32 +41,31 @@ export function FinishScreen() {
     buzz(60);
     setFlash(true);
     setTimeout(() => setFlash(false), 120);
-    await addEvent({ type: 'finish', bib, payload: { t }, supersedes: null });
+    await addEvent({ type: 'finish', bib, payload: { t, group: pick.group }, supersedes: null });
     setBuf('');
     setSel(null);
   };
 
   const onAssign = async () => {
     if (!target || bib == null) return;
-    await addEvent({ type: 'finish', bib, payload: { t: target.payload.t }, supersedes: target.id });
+    await addEvent({ type: 'finish', bib, payload: { t: target.payload.t, group: pick.group }, supersedes: target.id });
     showToast(`№${bib} → ${fmtClock(target.payload.t!)}`);
     setBuf('');
     setSel(null);
   };
 
-  const rowName = (b: number | null) => {
-    if (b == null) return '';
-    const a = race.athletes.find((x) => x.bib === b);
-    return a ? `${a.name} · ${a.group}` : 'нет в протоколе!';
+  const rowName = (e: RaceEvent) => {
+    if (e.bib == null) return '';
+    const { a, cands } = pickAthlete(race, starts, e.bib, e.payload.group, eventTime(e));
+    return a ? `${a.name} · ${a.group}` : cands.length ? 'забег не определён' : 'нет в протоколе!';
   };
 
   let info: React.ReactNode = <span className="muted">Наберите номер. Можно и после отметки.</span>;
   if (bib != null) {
-    const done = finishedBy.get(bib);
     info = (
       <>
-        {ath ? <>{ath.name}<small>{ath.group}{ath.team ? ` · ${ath.team}` : ''}</small></> : <span className="tag bad">Нет в протоколе</span>}
-        {done != null && <span className="tag warn" style={{ marginTop: 4 }}>Уже финишировал {fmtClock(done)}</span>}
+        <AthleteLine pick={pick} />
+        {ath && doneAt != null && <span className="tag warn" style={{ marginTop: 4 }}>Уже финишировал {fmtClock(doneAt)}</span>}
       </>
     );
   }
@@ -83,13 +80,14 @@ export function FinishScreen() {
           <button key={e.id} className={`row ${e.bib == null ? 'empty' : ''} ${sel?.id === e.id || (target?.id === e.id && bib != null) ? 'sel' : ''}`} onClick={() => setMenuFor(e)}>
             <span className="t">{fmtClock(e.payload.t!)}</span>
             <span className="b">{e.bib ?? 'без №'}</span>
-            <span className="n">{rowName(e.bib)}</span>
+            <span className="n">{rowName(e)}</span>
           </button>
         ))}
       </div>
       <div className="bibpanel">
         <div className={`num ${buf ? '' : 'placeholder'}`}>{buf || '№ —'}</div>
         <div className="info">{info}</div>
+        <WaveSwitch pick={pick} />
       </div>
       <Keypad value={buf} onChange={setBuf} onOk={onAssign} okDisabled={!target || bib == null}
         okLabel={target ? <>✓<br /><span style={{ fontSize: 15 }}>{fmtClock(target.payload.t!)}</span></> : '✓'} />
@@ -100,7 +98,7 @@ export function FinishScreen() {
       </div>
       {menuFor && (
         <Sheet title={`Отметка ${fmtClock(menuFor.payload.t!)}`} onClose={() => setMenuFor(null)}>
-          <p>{menuFor.bib != null ? <>Номер <b>{menuFor.bib}</b> · {rowName(menuFor.bib)}</> : 'Номер не присвоен.'}</p>
+          <p>{menuFor.bib != null ? <>Номер <b>{menuFor.bib}</b> · {rowName(menuFor)}</> : 'Номер не присвоен.'}</p>
           <button className="big primary" onClick={() => { setSel(menuFor); setMenuFor(null); }}>
             {menuFor.bib == null ? 'Присвоить номер' : 'Исправить номер'}
           </button>

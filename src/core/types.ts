@@ -9,8 +9,10 @@ export interface Athlete {
   year?: string;
   team?: string;
   group: string;
-  /** плановое время старта, мс от полуночи (раздельный старт) */
+  /** плановое время старта: мс от полуночи, либо смещение от первого старта (relativeStart) */
   startMs?: number;
+  /** вне конкурса: показывается с временем, но без места */
+  ooc?: boolean;
 }
 
 export interface Race {
@@ -24,6 +26,8 @@ export interface Race {
   penaltySec: number; // штраф за промах (вид 'time')
   missedLapSec: number; // штраф за непройденный штрафной круг (вид 'laps')
   rounding: 'tenth' | 'sec';
+  /** время старта в протоколе — смещения (00:30, 01:00…), а не время суток */
+  relativeStart?: boolean;
   athletes: Athlete[];
   updatedAt: number;
 }

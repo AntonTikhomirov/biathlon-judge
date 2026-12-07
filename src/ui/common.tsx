@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { fmtClock, roleName } from '../core/compute';
+import { aliveEvents, eventTime, fmtClock, pickAthlete, roleName } from '../core/compute';
+import type { Athlete, RaceEvent } from '../core/types';
 import { clockOk, getState, now, setRace, setRole, syncClock, useStore } from '../core/store';
 
 export const buzz = (ms: number | number[] = 40) => { try { navigator.vibrate?.(ms); } catch { /* нет вибро */ } };
@@ -125,4 +126,37 @@ export function JudgeMenu({ onClose }: { onClose: () => void }) {
       )}
     </Sheet>
   );
+}
+
+/**
+ * Участник по набранному номеру. Если номер есть в нескольких забегах, берётся забег,
+ * стартовавший последним; судья может переключить кнопкой «забег ⇄».
+ */
+export function useAthletePick(bib: number | null) {
+  const race = useStore((s) => s.race)!;
+  const events = useStore((s) => s.events);
+  const [ov, setOv] = useState<string | null>(null);
+  useEffect(() => setOv(null), [bib]);
+  const starts = aliveEvents(events).filter((e) => e.type === 'start');
+  if (bib == null) return { a: null as Athlete | null, cands: [] as Athlete[], cycle: () => {}, group: undefined as string | undefined, owns: (_e: RaceEvent) => false };
+  const { a, cands } = pickAthlete(race, starts, bib, ov, now());
+  const cycle = () => { const i = a ? cands.indexOf(a) : -1; setOv(cands[(i + 1) % cands.length].group); };
+  const owns = (e: RaceEvent) => e.bib === bib && (cands.length <= 1 || pickAthlete(race, starts, bib, e.payload.group, eventTime(e)).a === a);
+  return { a, cands, cycle, group: cands.length > 1 ? a?.group : undefined, owns };
+}
+
+export function WaveSwitch({ pick }: { pick: ReturnType<typeof useAthletePick> }) {
+  if (pick.cands.length < 2) return null;
+  return (
+    <button className="stagebtn" aria-label="Сменить забег" onClick={pick.cycle}>
+      забег<b>⇄</b>
+    </button>
+  );
+}
+
+/** Строка про участника на панели номера */
+export function AthleteLine({ pick }: { pick: ReturnType<typeof useAthletePick> }) {
+  if (!pick.cands.length) return <span className="tag bad">Нет в протоколе</span>;
+  if (!pick.a) return <span className="tag warn">Номер есть в {pick.cands.length} забегах — нажмите «забег ⇄»</span>;
+  return <>{pick.a.name}{pick.a.ooc ? ' (ВК)' : ''}<small>{pick.a.group}{pick.a.team ? ` · ${pick.a.team}` : ''}</small></>;
 }

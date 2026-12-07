@@ -62,6 +62,24 @@ export function dayStart(date: string): number {
   return new Date(`${date}T00:00:00`).getTime();
 }
 
+export const akey = (a: Athlete) => `${a.group}#${a.bib}`;
+export const eventTime = (e: RaceEvent) => e.payload.t ?? e.capturedAt + e.clockOffset;
+
+/**
+ * Участник по номеру. Номера могут повторяться в разных забегах: тогда берём
+ * забег из события (судья выбрал), иначе — забег, стартовавший последним до момента записи.
+ */
+export function pickAthlete(race: Race, aliveStarts: RaceEvent[], bib: number, group: string | null | undefined, t: number): { a: Athlete | null; cands: Athlete[] } {
+  const cands = race.athletes.filter((x) => x.bib === bib);
+  if (cands.length <= 1) return { a: cands[0] ?? null, cands };
+  if (group) { const g = cands.find((x) => x.group === group); if (g) return { a: g, cands }; }
+  let best: Athlete | null = null, bestT = -Infinity;
+  for (const c of cands) {
+    for (const st of aliveStarts) if (st.payload.group === c.group && st.payload.t! <= t && st.payload.t! > bestT) { bestT = st.payload.t!; best = c; }
+  }
+  return { a: best, cands };
+}
+
 export interface ResultRow {
   a: Athlete;
   status: Status | 'RUN';
@@ -81,6 +99,7 @@ export interface Problem {
   key: string;
   level: 'error' | 'warn';
   bib: number | null;
+  ak?: string;
   text: string;
   eventIds: string[];
 }
@@ -90,7 +109,6 @@ export interface Computed {
   groups: string[];
   problems: Problem[];
   unassigned: RaceEvent[];
-  finishedBibs: Set<number>;
 }
 
 function latest<T extends RaceEvent>(arr: T[]): T | undefined {
@@ -99,30 +117,33 @@ function latest<T extends RaceEvent>(arr: T[]): T | undefined {
 
 export function compute(race: Race, events: RaceEvent[]): Computed {
   const ev = aliveEvents(events);
-  const byBib = new Map<number, Athlete>(race.athletes.map((a) => [a.bib, a]));
   const problems: Problem[] = [];
-  const finishes = new Map<number, RaceEvent[]>();
+  const finishes = new Map<string, RaceEvent[]>();
   const unassigned: RaceEvent[] = [];
   const shots = new Map<string, RaceEvent[]>();
   const pens = new Map<string, RaceEvent[]>();
-  const statuses = new Map<number, RaceEvent[]>();
-  const starts: RaceEvent[] = [];
+  const statuses = new Map<string, RaceEvent[]>();
+  const starts: RaceEvent[] = ev.filter((e) => e.type === 'start');
 
   for (const e of ev) {
-    if (e.type === 'start') { starts.push(e); continue; }
+    if (e.type === 'start') continue;
     if (e.bib == null) {
       if (e.type === 'finish') unassigned.push(e);
       continue;
     }
-    if (!byBib.has(e.bib)) {
-      problems.push({ key: 'unk' + e.id, level: 'error', bib: e.bib, text: `Номер ${e.bib} нет в стартовом протоколе (${roleName(e.role)})`, eventIds: [e.id] });
+    const { a: who, cands } = pickAthlete(race, starts, e.bib, e.payload.group, eventTime(e));
+    if (!who) {
+      problems.push(cands.length
+        ? { key: 'amb' + e.id, level: 'error', bib: e.bib, text: `Номер ${e.bib} есть в нескольких забегах (${cands.map((c) => c.group).join(', ')}), непонятно чей (${roleName(e.role)})`, eventIds: [e.id] }
+        : { key: 'unk' + e.id, level: 'error', bib: e.bib, text: `Номер ${e.bib} нет в стартовом протоколе (${roleName(e.role)})`, eventIds: [e.id] });
       continue;
     }
-    const push = <K,>(m: Map<K, RaceEvent[]>, k: K) => { const a = m.get(k) ?? []; a.push(e); m.set(k, a); };
-    if (e.type === 'finish') push(finishes, e.bib);
-    else if (e.type === 'shot') push(shots, `${e.bib}:${e.payload.stage}`);
-    else if (e.type === 'penalty') push(pens, `${e.bib}:${e.payload.stage}`);
-    else if (e.type === 'status') push(statuses, e.bib);
+    const k = akey(who);
+    const push = (m: Map<string, RaceEvent[]>, kk: string) => { const a = m.get(kk) ?? []; a.push(e); m.set(kk, a); };
+    if (e.type === 'finish') push(finishes, k);
+    else if (e.type === 'shot') push(shots, `${k}:${e.payload.stage}`);
+    else if (e.type === 'penalty') push(pens, `${k}:${e.payload.stage}`);
+    else if (e.type === 'status') push(statuses, k);
   }
   unassigned.sort((a, b) => (a.payload.t ?? 0) - (b.payload.t ?? 0));
   for (const u of unassigned) problems.push({ key: 'ua' + u.id, level: 'warn', bib: null, text: `Финишная отметка ${fmtClock(u.payload.t!)} без номера`, eventIds: [u.id] });
@@ -136,7 +157,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
     const anc = anchorFor(a.group);
     if (race.startMode === 'individual') {
       if (a.startMs == null) return null;
-      if (!anc) return d0 + a.startMs; // старта ещё не нажимали — по протоколу
+      if (!anc) return race.relativeStart ? null : d0 + a.startMs; // старта ещё не нажимали — по протоколу
       return anc.payload.t! + (a.startMs - firstMs(anc.payload.group ?? null));
     }
     return anc?.payload.t ?? null;
@@ -145,24 +166,25 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
   const stages = race.type === 'ski' ? 0 : race.stages;
   const rows: ResultRow[] = race.athletes.map((a) => {
     const flags: string[] = [];
-    const st = latest(statuses.get(a.bib) ?? []);
-    const fin = (finishes.get(a.bib) ?? []).sort((x, y) => x.payload.t! - y.payload.t!);
+    const k = akey(a);
+    const st = latest(statuses.get(k) ?? []);
+    const fin = (finishes.get(k) ?? []).sort((x, y) => x.payload.t! - y.payload.t!);
     if (fin.length > 1) {
-      problems.push({ key: 'dupf' + a.bib, level: 'error', bib: a.bib, text: `№${a.bib}: ${fin.length} финишные отметки (${fin.map((f) => fmtClock(f.payload.t!)).join(', ')})`, eventIds: fin.map((f) => f.id) });
+      problems.push({ key: 'dupf' + k, level: 'error', bib: a.bib, ak: k, text: `№${a.bib}: ${fin.length} финишные отметки (${fin.map((f) => fmtClock(f.payload.t!)).join(', ')})`, eventIds: fin.map((f) => f.id) });
       flags.push('два финиша');
     }
     const finishT = fin.length ? fin[0].payload.t! : null;
     const shotArr: (number | null)[] = [];
     const lapArr: (number | null)[] = [];
     for (let s = 1; s <= stages; s++) {
-      const sh = shots.get(`${a.bib}:${s}`) ?? [];
+      const sh = shots.get(`${k}:${s}`) ?? [];
       const vals = new Set(sh.map((x) => x.payload.misses));
       if (vals.size > 1) {
-        problems.push({ key: `shc${a.bib}:${s}`, level: 'error', bib: a.bib, text: `№${a.bib}, рубеж ${s}: разные промахи (${[...vals].join(' и ')})`, eventIds: sh.map((x) => x.id) });
+        problems.push({ key: `shc${k}:${s}`, level: 'error', bib: a.bib, ak: k, text: `№${a.bib}, рубеж ${s}: разные промахи (${[...vals].join(' и ')})`, eventIds: sh.map((x) => x.id) });
         flags.push(`рубеж ${s}: расхождение`);
       }
       shotArr.push(sh.length ? latest(sh)!.payload.misses! : null);
-      const pl = pens.get(`${a.bib}:${s}`) ?? [];
+      const pl = pens.get(`${k}:${s}`) ?? [];
       lapArr.push(pl.length ? latest(pl)!.payload.laps! : null);
     }
     const misses = shotArr.reduce<number>((t, x) => t + (x ?? 0), 0);
@@ -181,7 +203,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
     const startT = startFor(a);
     let total: number | null = null;
     if (status === 'OK' && finishT) {
-      if (startT == null) flags.push('нет времени старта');
+      if (startT == null) flags.push(race.relativeStart ? 'ждём нажатия СТАРТ' : 'нет времени старта');
       else {
         const net = finishT - startT;
         if (net <= 0) flags.push('финиш раньше старта');
@@ -193,7 +215,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
     }
     if (status === 'OK' && flags.length) {
       const fl = flags.filter((f) => !f.startsWith('два финиша') && !f.includes('расхождение'));
-      if (fl.length) problems.push({ key: 'fl' + a.bib, level: 'warn', bib: a.bib, text: `№${a.bib} ${a.name}: ${fl.join('; ')}`, eventIds: [] });
+      if (fl.length) problems.push({ key: 'fl' + k, level: 'warn', bib: a.bib, ak: k, text: `№${a.bib} ${a.name}: ${fl.join('; ')}`, eventIds: [] });
     }
     if (status === 'RUN' && !finishT) status = 'RUN';
     return { a, status, startT, finishT, shots: shotArr, laps: lapArr, misses, penaltyMs, total, place: null, gap: null, flags };
@@ -204,10 +226,11 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
   for (const g of groups) {
     const gr = rows.filter((r) => (r.a.group || '—') === g);
     gr.sort((x, y) => order[x.status] - order[y.status] || (x.total ?? Infinity) - (y.total ?? Infinity) || x.a.bib - y.a.bib);
-    const best = gr.find((r) => r.total != null)?.total ?? null;
+    const best = gr.find((r) => r.total != null && !r.a.ooc)?.total ?? null;
     let place = 0, prev: number | null = null, n = 0;
     for (const r of gr) {
       if (r.total == null) continue;
+      if (r.a.ooc) { r.gap = best != null ? r.total - best : null; continue; }
       n++;
       if (r.total !== prev) place = n;
       prev = r.total;
@@ -216,8 +239,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
     }
   }
   rows.sort((x, y) => groups.indexOf(x.a.group || '—') - groups.indexOf(y.a.group || '—') || order[x.status] - order[y.status] || (x.total ?? Infinity) - (y.total ?? Infinity) || x.a.bib - y.a.bib);
-  const finishedBibs = new Set([...finishes.keys()]);
-  return { rows, groups, problems, unassigned, finishedBibs };
+  return { rows, groups, problems, unassigned };
 }
 
 export function roleName(r: string): string {

@@ -4,13 +4,15 @@ import type { Athlete, Race, RaceEvent } from './types';
 
 const loadExcel = async (): Promise<typeof ExcelJSType> => ((await import('exceljs')) as any).default ?? (await import('exceljs'));
 
-export type Field = 'bib' | 'name' | 'year' | 'team' | 'group' | 'start';
-export const FIELD_NAMES: Record<Field, string> = { bib: 'Номер', name: 'ФИО', year: 'Год рожд.', team: 'Команда', group: 'Группа', start: 'Время старта' };
+export type Field = 'bib' | 'name' | 'year' | 'team' | 'region' | 'group' | 'start' | 'ooc';
+export const FIELD_NAMES: Record<Field, string> = { bib: 'Номер', name: 'ФИО', year: 'Год рожд.', team: 'Команда', region: 'Регион / город', group: 'Группа', start: 'Время старта', ooc: 'Вне конкурса' };
 const GUESS: Record<Field, RegExp> = {
   bib: /^(№|ном|ст\.?\s*№|bib|nr|no\b|n$)/i,
   name: /(фио|фамил|участник|спортсмен|name|ф\.и\.о)/i,
-  year: /(г\.?\s*р|год|рожд|year|born)/i,
-  team: /(команд|клуб|регион|город|организ|team|club|ДЮСШ)/i,
+  year: /(^г\.?\s*р\.?$|год|рожд|year|born)/i,
+  team: /(команд|клуб|организ|team|club|ДЮСШ)/i,
+  region: /(регион|город|област|region|city)/i,
+  ooc: /(вне\s*конк|^в\/?к$|ooc)/i,
   group: /(групп|катег|класс|возраст|group|cat)/i,
   start: /(старт|start|время)/i,
 };
@@ -53,38 +55,77 @@ export async function readSheet(file: File): Promise<Sheet> {
 export function guessMapping(headers: string[]): Partial<Record<Field, number>> {
   const m: Partial<Record<Field, number>> = {};
   const used = new Set<number>();
-  (['bib', 'name', 'year', 'group', 'team', 'start'] as Field[]).forEach((f) => {
+  (['bib', 'name', 'year', 'group', 'team', 'region', 'start', 'ooc'] as Field[]).forEach((f) => {
     const i = headers.findIndex((h, j) => !used.has(j) && GUESS[f].test(h));
     if (i >= 0) { m[f] = i; used.add(i); }
   });
   return m;
 }
 
-export function buildAthletes(sheet: Sheet, map: Partial<Record<Field, number>>, defaultGroup = 'Общая'): { athletes: Athlete[]; errors: string[] } {
+/** Формат колонки старта: время суток (10:00:30) или смещение от первого старта (00:30,0 / 1:30). */
+function startFormat(vals: unknown[]): 'clock' | 'rel' {
+  const str = vals.filter((v) => typeof v === 'string' && v.trim()).map((v) => String(v).trim());
+  if (str.some((v) => /^\d{1,2}:\d{2}[.,]\d$/.test(v))) return 'rel'; // мм:сс,д
+  const two = str.filter((v) => /^\d{1,2}:\d{2}$/.test(v));
+  if (two.length && two.length === str.length && Math.min(...two.map((v) => +v.split(':')[0])) < 5) return 'rel'; // 00:30 … 21:30 — это минуты
+  const nums = vals.filter((v): v is number => typeof v === 'number');
+  if (nums.length && Math.max(...nums) < 0.125 && !str.length) return 'rel'; // доли суток меньше 3 ч
+  return 'clock';
+}
+function parseRel(v: unknown): number | undefined {
+  if (typeof v === 'number') return v < 1 ? Math.round(v * 86400000) : undefined;
+  const m = String(v ?? '').trim().match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:[.,](\d))?$/);
+  if (!m) return undefined;
+  return ((+(m[1] ?? 0) * 60 + +m[2]) * 60 + +m[3]) * 1000 + +(m[4] ?? 0) * 100;
+}
+
+export interface Built { athletes: Athlete[]; errors: string[]; relativeStart: boolean; waves: number }
+
+export function buildAthletes(sheet: Sheet, map: Partial<Record<Field, number>>, defaultGroup = 'Общая'): Built {
   const errors: string[] = [];
   const athletes: Athlete[] = [];
-  const seen = new Set<number>();
+  const get = (r: unknown[], f: Field) => (map[f] != null ? r[map[f]!] : undefined);
+  const rel = map.start != null && startFormat(sheet.rows.map((r) => get(r, 'start'))) === 'rel';
+  const hasGroups = map.group != null && sheet.rows.some((r) => String(get(r, 'group') ?? '').trim());
+  // Если групп нет, а нумерация начинается заново — это отдельные забеги (свои номера и свой старт).
+  let wave = 1, prevBib = 0;
+  const seen = new Set<string>();
   sheet.rows.forEach((r, i) => {
-    const get = (f: Field) => (map[f] != null ? r[map[f]!] : undefined);
-    const bib = Number(String(get('bib') ?? '').replace(/\D/g, ''));
-    const name = String(get('name') ?? '').trim();
+    const bib = Number(String(get(r, 'bib') ?? '').replace(/\D/g, ''));
+    const name = String(get(r, 'name') ?? '').trim();
     if (!bib && !name) return;
     if (!bib) { errors.push(`Строка ${i + 1}: нет номера (${name})`); return; }
-    if (seen.has(bib)) { errors.push(`Номер ${bib} повторяется`); return; }
-    seen.add(bib);
-    const start = parseTimeOfDay(get('start'));
-    if (map.start != null && get('start') !== '' && start == null) errors.push(`№${bib}: не понял время старта «${String(get('start'))}»`);
-    const y = get('year');
+    if (!hasGroups && bib <= prevBib) wave++;
+    prevBib = bib;
+    const group = hasGroups ? String(get(r, 'group') ?? '').trim() || defaultGroup : `Забег ${wave}`;
+    const key = `${group}#${bib}`;
+    if (seen.has(key)) { errors.push(`Номер ${bib} повторяется в «${group}»`); return; }
+    seen.add(key);
+    const raw = get(r, 'start');
+    const start = rel ? parseRel(raw) : parseTimeOfDay(raw);
+    if (map.start != null && raw !== '' && raw != null && start == null) errors.push(`№${bib}: не понял время старта «${String(raw)}»`);
+    const y = get(r, 'year');
+    const team = String(get(r, 'team') ?? '').trim() || String(get(r, 'region') ?? '').trim();
     athletes.push({
       bib, name: name || `№${bib}`,
       year: y instanceof Date ? String(y.getFullYear()) : String(y ?? '').trim() || undefined,
-      team: String(get('team') ?? '').trim() || undefined,
-      group: String(get('group') ?? '').trim() || defaultGroup,
+      team: team || undefined,
+      group,
       startMs: start,
+      ooc: map.ooc != null && !!String(get(r, 'ooc') ?? '').trim() ? true : undefined,
     });
   });
-  athletes.sort((a, b) => a.bib - b.bib);
-  return { athletes, errors };
+  // Забегам без названия — подпись по годам рождения
+  if (!hasGroups && wave > 1) {
+    const rename = new Map<string, string>();
+    for (let w = 1; w <= wave; w++) {
+      const ys = athletes.filter((a) => a.group === `Забег ${w}`).map((a) => +String(a.year)).filter((x) => x > 1900);
+      if (ys.length) rename.set(`Забег ${w}`, `Забег ${w} (${Math.min(...ys)}–${Math.max(...ys)} г.р.)`);
+    }
+    athletes.forEach((a) => { a.group = rename.get(a.group) ?? a.group; });
+  }
+  if (!hasGroups && wave === 1) athletes.forEach((a) => { a.group = defaultGroup; });
+  return { athletes, errors, relativeStart: rel, waves: hasGroups ? new Set(athletes.map((a) => a.group)).size : wave };
 }
 
 const download = (buf: ArrayBuffer, name: string) => {
@@ -132,7 +173,7 @@ export async function exportProtocol(race: Race, events: RaceEvent[], approved =
     for (const r of c.rows.filter((x) => (x.a.group || '—') === g)) {
       const res = r.status === 'OK' ? (r.total != null ? dayFrac(r.total) : 'нет старта') : r.status === 'RUN' ? 'на трассе' : r.status;
       const row = ws.addRow([
-        r.place ?? '', r.a.bib, r.a.name, r.a.year ?? '', r.a.team ?? '',
+        r.a.ooc ? 'ВК' : r.place ?? '', r.a.bib, r.a.name, r.a.year ?? '', r.a.team ?? '',
         ...(stages ? [shotsLine(r), r.misses] : []),
         ...(race.type !== 'ski' ? [r.penaltyMs ? dayFrac(r.penaltyMs) : ''] : []),
         res, r.gap ? dayFrac(r.gap) : '', r.flags.join('; '),

@@ -12,8 +12,9 @@ import { buzz, JudgeBar, Sheet, useToast, useWakeLock } from './common';
 export function StartScreen() {
   useWakeLock();
   const race = useStore((s) => s.race)!;
+  const race0 = race;
   const events = useStore((s) => s.events);
-  const [group, setGroup] = useState<string | null>(null);
+  const [group, setGroup] = useState<string | null>(() => (race0.relativeStart && new Set(race0.athletes.map((a) => a.group)).size > 1 ? race0.athletes[0]?.group ?? null : null));
   const [confirmVoid, setConfirmVoid] = useState<RaceEvent | null>(null);
   const [, tick] = useState(0);
   const [toast, showToast] = useToast();
@@ -57,7 +58,7 @@ export function StartScreen() {
             {race.startMode === 'individual' && first ? (
               <div className="big1">№{first.bib} <span>{first.name}</span></div>
             ) : <div className="big1">{group ?? 'все группы'}</div>}
-            {race.startMode === 'individual' && plannedFirst && <div className="lbl">по протоколу {fmtClock(plannedFirst, false)}, сейчас {fmtClock(t, false)}</div>}
+            {race.startMode === 'individual' && plannedFirst && !race.relativeStart && <div className="lbl">по протоколу {fmtClock(plannedFirst, false)}, сейчас {fmtClock(t, false)}</div>}
             <p className="hint">Нажмите СТАРТ в момент старта{race.startMode === 'individual' ? ' первого участника. Остальные стартуют по интервалам протокола' : ''}.</p>
           </>
         ) : (

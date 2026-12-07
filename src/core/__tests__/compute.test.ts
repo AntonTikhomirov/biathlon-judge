@@ -37,7 +37,7 @@ describe('compute', () => {
       ev('penalty', 2, { stage: 1, laps: 1 }), ev('shot', 2, { stage: 1, misses: 3 }),
       ev('finish', 2, { t: d0 + 36030000 + 600000 }),
     ]);
-    expect(r.problems.some((p) => p.key.startsWith('shc1'))).toBe(true);
+    expect(r.problems.some((p) => p.key.startsWith('shc') && p.bib === 1)).toBe(true);
     expect(r.rows.find((x) => x.a.bib === 2)!.total).toBe(600000 + 120000);
   });
   it('дубль финиша и неизвестный номер', () => {
@@ -63,5 +63,26 @@ describe('единое стартовое время', () => {
   it('без нажатия СТАРТ — время по протоколу', () => {
     const r = compute(race({ type: 'ski' }), [ev('finish', 1, { t: d0 + 36000000 + 500000 })]);
     expect(r.rows.find((x) => x.a.bib === 1)!.total).toBe(500000);
+  });
+});
+
+describe('одинаковые номера в разных забегах', () => {
+  const r2 = (): Race => race({ type: 'ski', relativeStart: true, athletes: [
+    { bib: 1, name: 'A1', group: 'W1', startMs: 30000 }, { bib: 1, name: 'B1', group: 'W2', startMs: 30000 },
+  ] });
+  it('финиш относится к забегу, стартовавшему последним', () => {
+    const T1 = d0 + 36000000, T2 = T1 + 3600000;
+    const r = compute(r2(), [
+      ev('start', null, { t: T1, group: 'W1' }), ev('start', null, { t: T2, group: 'W2' }),
+      ev('finish', 1, { t: T1 + 600000 }), ev('finish', 1, { t: T2 + 700000 }),
+    ]);
+    expect(r.rows.find((x) => x.a.group === 'W1')!.total).toBe(600000);
+    expect(r.rows.find((x) => x.a.group === 'W2')!.total).toBe(700000);
+    expect(r.problems.filter((p) => p.level === 'error')).toHaveLength(0);
+  });
+  it('без стартов номер неоднозначен, но явный забег решает', () => {
+    const r = compute(r2(), [ev('finish', 1, { t: d0 + 1 }), ev('finish', 1, { t: d0 + 2, group: 'W2' })]);
+    expect(r.problems.some((p) => p.key.startsWith('amb'))).toBe(true);
+    expect(r.rows.find((x) => x.a.group === 'W2')!.flags).toContain('ждём нажатия СТАРТ');
   });
 });

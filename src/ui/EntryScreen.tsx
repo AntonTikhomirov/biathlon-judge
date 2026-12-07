@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { aliveEvents } from '../core/compute';
 import { addEvent, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
-import { buzz, JudgeBar, Keypad, Sheet, useToast, useWakeLock } from './common';
+import { AthleteLine, buzz, JudgeBar, Keypad, Sheet, useAthletePick, useToast, useWakeLock, WaveSwitch } from './common';
 
 const plural = (n: number, one: string, few: string, many: string) => {
   const m10 = n % 10, m100 = n % 100;
@@ -27,9 +27,9 @@ export function EntryScreen({ kind }: { kind: 'shot' | 'penalty' }) {
   const alive = useMemo(() => aliveEvents(events), [events]);
   const mine = alive.filter((e) => e.type === kind && e.deviceId === deviceId).sort((a, b) => b.capturedAt - a.capturedAt);
   const bib = buf ? Number(buf) : null;
-  const ath = bib != null ? race.athletes.find((a) => a.bib === bib) : undefined;
+  const pick = useAthletePick(bib);
 
-  const done = bib != null ? new Set(alive.filter((e) => e.type === kind && e.bib === bib).map((e) => e.payload.stage!)) : new Set<number>();
+  const done = bib != null ? new Set(alive.filter((e) => e.type === kind && pick.owns(e)).map((e) => e.payload.stage!)) : new Set<number>();
   let auto = 1;
   while (done.has(auto) && auto < race.stages) auto++;
   const allDone = bib != null && done.size >= race.stages;
@@ -37,13 +37,13 @@ export function EntryScreen({ kind }: { kind: 'shot' | 'penalty' }) {
   const already = done.has(stage);
 
   const shotHint = kind === 'penalty' && bib != null
-    ? alive.filter((e) => e.type === 'shot' && e.bib === bib && e.payload.stage === stage).map((e) => e.payload.misses!).pop()
+    ? alive.filter((e) => e.type === 'shot' && pick.owns(e) && e.payload.stage === stage).map((e) => e.payload.misses!).pop()
     : undefined;
 
   const save = async (n: number) => {
     if (bib == null) return;
     buzz([40, 40, 40]);
-    await addEvent({ type: kind, bib, payload: kind === 'shot' ? { stage, misses: n } : { stage, laps: n }, supersedes: null });
+    await addEvent({ type: kind, bib, payload: kind === 'shot' ? { stage, misses: n, group: pick.group } : { stage, laps: n, group: pick.group }, supersedes: null });
     showToast(`№${bib} · рубеж ${stage} · ${n} ${kind === 'shot' ? plural(n, 'промах', 'промаха', 'промахов') : plural(n, 'круг', 'круга', 'кругов')} ✓`);
     setBuf('');
     setStageOverride(null);
@@ -72,11 +72,12 @@ export function EntryScreen({ kind }: { kind: 'shot' | 'penalty' }) {
         <div className={`num ${buf ? '' : 'placeholder'}`}>{buf || '№ —'}</div>
         <div className="info">
           {bib == null && <span className="muted">Наберите номер</span>}
-          {bib != null && (ath ? <>{ath.name}<small>{ath.group}</small></> : <span className="tag bad">Нет в протоколе</span>)}
+          {bib != null && <AthleteLine pick={pick} />}
           {already && <span className="tag warn" style={{ marginTop: 4 }}>Рубеж {stage} уже внесён</span>}
           {!already && allDone && <span className="tag warn" style={{ marginTop: 4 }}>Все рубежи уже внесены</span>}
           {shotHint != null && <span className="tag warn" style={{ marginTop: 4 }}>Промахов на рубеже: {shotHint}</span>}
         </div>
+        <WaveSwitch pick={pick} />
         <button className="stagebtn" aria-label="Сменить рубеж" onClick={() => setStageOverride((stage % race.stages) + 1)}>
           рубеж<b>{stage}</b>
         </button>
