@@ -4,7 +4,7 @@ import { akey, aliveEvents, compute, eventTime, fmtClock, pickAthlete, fmtDur, p
 import { buildAthletes, downloadTemplate, exportProtocol, FIELD_NAMES, guessMapping, readSheet, type Field, type Sheet as XSheet } from '../core/excel';
 import { addEvent, getState, importEvents, now, reloadCloud, setRace, setRole, syncClock, useStore } from '../core/store';
 import type { Race, RaceEvent, Status } from '../core/types';
-import { Clock, Sheet, SyncPill } from './common';
+import { Clock, Sheet, SyncPill, useBack } from './common';
 import { RaceForm } from './Home';
 
 type Tab = 'res' | 'prob' | 'log' | 'ath' | 'race' | 'link';
@@ -18,26 +18,39 @@ export function Chief() {
   const c = useMemo(() => compute(race, events), [race, events]);
   const errs = c.problems.filter((p) => p.level === 'error').length;
   const finished = c.rows.filter((r) => r.finishT).length;
+  // системный «Назад»: сначала на «Протокол», оттуда — к выбору роли
+  useBack(() => { if (tab !== 'res') setTab('res'); else setRole(null); });
 
   return (
     <div className="chief">
-      <div className="top">
-        <div className="title">{race.name || 'Гонка'} <small>код {race.id} · финишировали {finished} из {race.athletes.length}</small></div>
-        <SyncPill />
-        <span style={{ color: '#fff' }}><Clock /></span>
-        <button className="tbtn go" onClick={() => setStartSheet(true)}>СТАРТ</button>
-        <button className="tbtn" onClick={() => exportProtocol(race, events)}>Excel</button>
-        <button className="tbtn" onClick={() => setRole(null)}>Выход</button>
-      </div>
-      <div className="tabs" role="tablist">
-        {([['res', 'Протокол'], ['prob', 'Проверить'], ['log', 'Журнал'], ['ath', 'Участники'], ['race', 'Настройки'], ['link', 'Подключение']] as [Tab, string][]).map(([t, n]) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-            {n}{t === 'prob' && c.problems.length > 0 && <span className="cnt-badge" style={{ background: errs ? 'var(--bad)' : 'var(--warn)' }}>{c.problems.length}</span>}
-          </button>
-        ))}
+      <div className="chiefhead">
+        <div className="top">
+          <button className="backbtn" onClick={() => setRole(null)} aria-label="К выбору роли"><span aria-hidden>‹</span> Роли</button>
+          <div className="title">{race.name || 'Гонка'} <small>код {race.id} · финиш {finished}/{race.athletes.length}</small></div>
+          <div className="topright">
+            <SyncPill onClick={() => setTab('link')} />
+            <Clock />
+            <button className="tbtn go" onClick={() => setStartSheet(true)}>СТАРТ</button>
+          </div>
+        </div>
+        <div className="tabs" role="tablist">
+          {([['res', 'Протокол'], ['prob', 'Проверить'], ['log', 'Журнал'], ['ath', 'Участники'], ['race', 'Настройки'], ['link', 'Судьи и QR']] as [Tab, string][]).map(([t, n]) => (
+            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
+              {n}{t === 'prob' && c.problems.length > 0 && <span className="cnt-badge" style={{ background: errs ? 'var(--bad)' : 'var(--warn)' }}>{c.problems.length}</span>}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="panel">
-        {tab === 'res' && <Results race={race} rows={c.rows} groups={c.groups} onOpen={setOpen} />}
+        {tab === 'res' && (
+          <>
+            <div className="toolbar">
+              <button className="big primary" onClick={() => exportProtocol(race, events)}>⬇ Скачать Excel</button>
+              {c.problems.length > 0 && <button className="big" onClick={() => setTab('prob')}>Проверить: {c.problems.length}</button>}
+            </div>
+            <Results race={race} rows={c.rows} groups={c.groups} onOpen={setOpen} />
+          </>
+        )}
         {tab === 'prob' && <Problems c={c} events={events} onOpen={setOpen} />}
         {tab === 'log' && <Log events={events} race={race} />}
         {tab === 'ath' && <Athletes race={race} />}
@@ -59,20 +72,20 @@ function Results({ race, rows, groups, onOpen }: { race: Race; rows: ResultRow[]
         <div key={g}>
           <div className="grouphdr">{g}</div>
           <table className="res">
-            <thead><tr><th>Место</th><th>№</th><th>ФИО</th><th>Команда</th>{race.type !== 'ski' && <th>Стрельба</th>}{race.type !== 'ski' && <th>Штраф</th>}<th>Финиш</th><th>Результат</th><th>Отст.</th><th>Замечания</th></tr></thead>
+            <thead><tr><th>Место</th><th>№</th><th>ФИО</th><th className="smhide">Команда</th>{race.type !== 'ski' && <th>Стрельба</th>}{race.type !== 'ski' && <th className="smhide">Штраф</th>}<th className="smhide">Финиш</th><th>Результат</th><th>Отст.</th><th className="smhide">Замечания</th></tr></thead>
             <tbody>
               {rows.filter((r) => (r.a.group || '—') === g).map((r) => (
                 <tr key={akey(r.a)} className={`click ${r.flags.length ? 'flag' : ''}`} onClick={() => onOpen(akey(r.a))}>
                   <td className="num">{r.a.ooc ? 'ВК' : r.place ?? ''}</td>
                   <td className="num">{r.a.bib}</td>
                   <td>{r.a.name}<div className="muted" style={{ fontSize: 13 }}>{r.a.year}</div></td>
-                  <td>{r.a.team}</td>
+                  <td className="smhide">{r.a.team}</td>
                   {race.type !== 'ski' && <td className="time">{shotsLine(r)}</td>}
-                  {race.type !== 'ski' && <td>{r.penaltyMs ? fmtDur(r.penaltyMs, false) : ''}</td>}
-                  <td>{r.finishT ? fmtClock(r.finishT) : ''}</td>
+                  {race.type !== 'ski' && <td className="smhide">{r.penaltyMs ? fmtDur(r.penaltyMs, false) : ''}</td>}
+                  <td className="smhide">{r.finishT ? fmtClock(r.finishT) : ''}</td>
                   <td className="time">{r.status === 'OK' ? fmtDur(r.total, tenths) : r.status === 'RUN' ? <span className="muted">на трассе</span> : <b>{r.status}</b>}</td>
                   <td>{r.gap ? '+' + fmtDur(r.gap, tenths) : ''}</td>
-                  <td style={{ color: 'var(--bad)', fontWeight: 700, fontSize: 14 }}>{r.flags.join('; ')}</td>
+                  <td className="smhide" style={{ color: 'var(--bad)', fontWeight: 700, fontSize: 14 }}>{r.flags.join('; ')}</td>
                 </tr>
               ))}
             </tbody>
@@ -208,10 +221,14 @@ function RaceSettings({ race }: { race: Race }) {
   const [r, setR] = useState(race);
   const dirty = JSON.stringify(r) !== JSON.stringify(race);
   return (
-    <div style={{ maxWidth: 720, display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div className="withaction" style={{ maxWidth: 720, display: 'flex', flexDirection: 'column', gap: 12 }}>
       <RaceForm r={r} onChange={setR} />
-      <button className="big go" disabled={!dirty} onClick={() => setRace({ ...r, updatedAt: Date.now() }, { publish: true })}>Сохранить и раздать судьям</button>
       <p className="muted">Результаты пересчитываются из журнала, поэтому настройки можно менять и после старта.</p>
+      {dirty && (
+        <div className="stickyaction">
+          <div className="grid2btn"><button className="big" onClick={() => setR(race)}>Отменить</button><button className="big go" onClick={() => setRace({ ...r, updatedAt: Date.now() }, { publish: true })}>Сохранить</button></div>
+        </div>
+      )}
     </div>
   );
 }
