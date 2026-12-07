@@ -1,0 +1,17 @@
+import { useStore } from './core/store';
+import { Chief } from './ui/Chief';
+import { EntryScreen } from './ui/EntryScreen';
+import { FinishScreen } from './ui/FinishScreen';
+import { Home } from './ui/Home';
+
+export default function App() {
+  const ready = useStore((s) => s.ready);
+  const race = useStore((s) => s.race);
+  const role = useStore((s) => s.role);
+  if (!ready) return <div className="page"><h1>Загрузка…</h1></div>;
+  if (!race || !role) return <Home />;
+  if (role === 'finish') return <FinishScreen />;
+  if (role === 'shooting') return <EntryScreen kind="shot" />;
+  if (role === 'penalty') return <EntryScreen kind="penalty" />;
+  return <Chief />;
+}

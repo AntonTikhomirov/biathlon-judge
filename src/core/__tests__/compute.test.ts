@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { compute, dayStart, parseTimeOfDay } from '../compute';
+import type { Race, RaceEvent } from '../types';
+
+const race = (p: Partial<Race> = {}): Race => ({ id: 'T', name: 't', place: '', date: '2026-12-20', type: 'time', startMode: 'individual', stages: 2, penaltySec: 60, missedLapSec: 60, rounding: 'tenth', updatedAt: 0,
+  athletes: [{ bib: 1, name: 'A', group: 'G', startMs: 36000000 }, { bib: 2, name: 'B', group: 'G', startMs: 36030000 }], ...p });
+let n = 0;
+const ev = (type: RaceEvent['type'], bib: number | null, payload: RaceEvent['payload'], supersedes: string | null = null, deviceId = 'd'): RaceEvent =>
+  ({ id: 'e' + n++, raceId: 'T', deviceId, judge: '', role: 'finish', type, bib, payload, capturedAt: n, clockOffset: 0, supersedes });
+const d0 = dayStart('2026-12-20');
+
+describe('compute', () => {
+  it('штрафное время и места', () => {
+    const r = compute(race(), [
+      ev('shot', 1, { stage: 1, misses: 1 }), ev('shot', 1, { stage: 2, misses: 0 }),
+      ev('shot', 2, { stage: 1, misses: 0 }), ev('shot', 2, { stage: 2, misses: 0 }),
+      ev('finish', 1, { t: d0 + 36000000 + 600000 }), ev('finish', 2, { t: d0 + 36030000 + 630000 }),
+    ]);
+    const a = r.rows.find((x) => x.a.bib === 1)!, b = r.rows.find((x) => x.a.bib === 2)!;
+    expect(a.total).toBe(660000);
+    expect(b.total).toBe(630000);
+    expect(b.place).toBe(1);
+    expect(a.gap).toBe(30000);
+  });
+  it('отмена и переприсвоение номера', () => {
+    const m = ev('finish', null, { t: d0 + 36600000 });
+    const fix = ev('finish', 1, { t: m.payload.t }, m.id);
+    const r = compute(race({ type: 'ski' }), [m, fix]);
+    expect(r.unassigned).toHaveLength(0);
+    expect(r.rows[0].total).toBe(600000);
+    const r2 = compute(race({ type: 'ski' }), [m, fix, ev('void', 1, {}, fix.id)]);
+    expect(r2.unassigned).toHaveLength(1);
+  });
+  it('расхождение промахов и недобег штрафного круга', () => {
+    const r = compute(race({ type: 'laps', stages: 1 }), [
+      ev('shot', 1, { stage: 1, misses: 2 }, null, 'x'), ev('shot', 1, { stage: 1, misses: 3 }, null, 'y'),
+      ev('penalty', 2, { stage: 1, laps: 1 }), ev('shot', 2, { stage: 1, misses: 3 }),
+      ev('finish', 2, { t: d0 + 36030000 + 600000 }),
+    ]);
+    expect(r.problems.some((p) => p.key.startsWith('shc1'))).toBe(true);
+    expect(r.rows.find((x) => x.a.bib === 2)!.total).toBe(600000 + 120000);
+  });
+  it('дубль финиша и неизвестный номер', () => {
+    const r = compute(race({ type: 'ski' }), [ev('finish', 1, { t: d0 + 36600000 }), ev('finish', 1, { t: d0 + 36700000 }), ev('finish', 99, { t: d0 + 36700000 })]);
+    expect(r.problems.filter((p) => p.level === 'error')).toHaveLength(2);
+  });
+  it('время из Excel', () => {
+    expect(parseTimeOfDay('10:00:30')).toBe(36030000);
+    expect(parseTimeOfDay(0.5)).toBe(43200000);
+    expect(parseTimeOfDay('9.05')).toBe(32700000);
+  });
+});
