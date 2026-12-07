@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { confirmSound } from '../core/audio';
 import { aliveEvents, eventTime, fmtClock, penaltyText } from '../core/compute';
 import { addEvent, now, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
@@ -42,6 +43,7 @@ export function PenaltyScreen() {
 
   const save = async () => {
     if (bib == null || !pick.cands.length) return;
+    confirmSound();
     buzz([40, 40, 40]);
     await addEvent({ type: 'penalty', bib, payload: { group: pick.group }, supersedes: null });
     showToast(`№${bib} · круг ${done + 1} ✓`);

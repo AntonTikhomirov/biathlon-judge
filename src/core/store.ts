@@ -20,6 +20,8 @@ export interface State {
   clockRtt: number | null;
   clockAt: number | null;
   clockJump: boolean; // системные часы прыгнули после последней сверки
+  /** занято на телефоне (оценка браузера) и сколько гонок хранится */
+  usage: { bytes: number | null; races: number; cleaned: number } | null;
 }
 
 const ls = localStorage;
@@ -43,6 +45,7 @@ let state: State = {
   clockRtt: null,
   clockAt: Number(ls.getItem('clock_at')) || null,
   clockJump: false,
+  usage: null,
 };
 const subs = new Set<() => void>();
 function set(p: Partial<State>) {
@@ -76,6 +79,19 @@ export async function init() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
   loop();
   syncClock();
+  housekeeping();
+}
+
+/** Уборка при запуске: старые полностью отправленные гонки удаляются с телефона (в облаке остаются) */
+async function housekeeping() {
+  try {
+    const cleaned = await db.cleanup(ls.getItem('race_id'), Date.now());
+    await refreshUsage(cleaned);
+  } catch { /* не мешаем работе */ }
+}
+export async function refreshUsage(cleaned = state.usage?.cleaned ?? 0) {
+  const est = await navigator.storage?.estimate?.().catch(() => null);
+  set({ usage: { bytes: est?.usage ?? null, races: await db.raceCount(), cleaned } });
 }
 
 export async function setRace(race: Race | null, opts: { publish?: boolean } = {}) {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import { akey, aliveEvents, compute, eventTime, fmtClock, pickAthlete, fmtDur, parseTimeOfDay, penaltyText, roleName, shotsLine, type ResultRow } from '../core/compute';
 import { buildAthletes, downloadTemplate, exportProtocol, FIELD_NAMES, guessMapping, readSheet, type Field, type Sheet as XSheet } from '../core/excel';
-import { addEvent, getState, importEvents, now, reloadCloud, setRace, setRole, syncClock, useStore } from '../core/store';
+import { addEvent, getState, importEvents, now, refreshUsage, reloadCloud, setRace, setRole, syncClock, useStore } from '../core/store';
 import type { Athlete, Race, RaceEvent, Status } from '../core/types';
 import { announceText, speak, unlockAudio } from '../core/audio';
 import { Clock, Sheet, SyncPill, useBack } from './common';
@@ -263,6 +263,7 @@ function Link({ race, events }: { race: Race; events: RaceEvent[] }) {
   const s = useStore((s) => s);
   const [qr, setQr] = useState('');
   const url = `${location.origin}${location.pathname}?race=${race.id}`;
+  useEffect(() => { refreshUsage(); }, []);
   useEffect(() => { QRCode.toDataURL(url, { width: 320, margin: 1 }).then(setQr).catch(() => {}); }, [url]);
   const [sbUrl, setSbUrl] = useState(localStorage.getItem('sb_url') ?? '');
   const [sbKey, setSbKey] = useState(localStorage.getItem('sb_key') ?? '');
@@ -293,6 +294,8 @@ function Link({ race, events }: { race: Race; events: RaceEvent[] }) {
         </table>
         <h3>Часы</h3>
         <p>Поправка этого устройства: {(s.clockOffset / 1000).toFixed(2)} с{s.clockRtt != null && `, задержка ${s.clockRtt} мс`}. {s.cloud && <button className="sbtn" onClick={() => syncClock()}>Сверить</button>}</p>
+        <h3>Память этого устройства</h3>
+        <p>{s.usage ? <>Занято {s.usage.bytes != null ? `${(s.usage.bytes / 1048576).toFixed(1)} МБ` : 'н/д'}, гонок: {s.usage.races}.{s.usage.cleaned > 0 && ` При запуске убрано старых: ${s.usage.cleaned}.`}</> : 'Считаю…'} <span className="muted">Гонки старше 30 дней, где всё отправлено, удаляются с устройства сами; в облаке они остаются.</span></p>
         <h3>Облако (Supabase)</h3>
         <p className="muted">{s.cloud ? 'Подключено.' : 'Не подключено: всё работает на одном устройстве, обмен с судьями только файлом журнала.'}</p>
         <div className="field"><label>URL проекта</label><input value={sbUrl} onChange={(e) => setSbUrl(e.target.value)} placeholder="https://xxxx.supabase.co" /></div>

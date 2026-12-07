@@ -18,6 +18,22 @@ interface Store {
   markSynced(ids: string[]): Promise<void>;
   putRace(r: Race): Promise<void>;
   getRace(id: string): Promise<Race | undefined>;
+  /** удалить с телефона старые гонки, где всё отправлено; возвращает число удалённых */
+  cleanup(keepId: string | null, now: number): Promise<number>;
+  /** сколько гонок лежит на телефоне */
+  raceCount(): Promise<number>;
+}
+
+const DAY = 86400000;
+/** Гонка в облаке и без неотправленного — через 30 дней с последней активности можно убрать с телефона */
+export const KEEP_DAYS = 30;
+export const KEEP_DEMO_DAYS = 1;
+export function shouldDelete(race: Race, events: RaceEvent[], keepId: string | null, now: number): boolean {
+  if (race.id === keepId) return false;
+  if (events.some((e) => !e.synced)) return false; // неотправленное не трогаем никогда
+  const last = Math.max(race.updatedAt || 0, ...events.map((e) => e.capturedAt));
+  const days = race.id.startsWith('DEMO') ? KEEP_DEMO_DAYS : KEEP_DAYS;
+  return now - last > days * DAY;
 }
 
 function memoryStore(): Store {
@@ -30,6 +46,8 @@ function memoryStore(): Store {
     async markSynced(ids) { ids.forEach((i) => { const x = ev.get(i); if (x) x.synced = 1; }); },
     async putRace(r) { races.set(r.id, r); },
     async getRace(id) { return races.get(id); },
+    async cleanup() { return 0; },
+    async raceCount() { return races.size; },
   };
 }
 
@@ -46,6 +64,20 @@ export async function openStore(): Promise<Store> {
       async markSynced(ids) { await db.events.where('id').anyOf(ids).modify({ synced: 1 }); },
       async putRace(r) { await db.races.put(r); },
       async getRace(id) { return db.races.get(id); },
+      async cleanup(keepId, now) {
+        let n = 0;
+        for (const r of await db.races.toArray()) {
+          const ev = await db.events.where('raceId').equals(r.id).toArray();
+          if (!shouldDelete(r, ev, keepId, now)) continue;
+          await db.transaction('rw', db.races, db.events, async () => {
+            await db.events.where('raceId').equals(r.id).delete();
+            await db.races.delete(r.id);
+          });
+          n++;
+        }
+        return n;
+      },
+      async raceCount() { return db.races.count(); },
     };
   } catch {
     return memoryStore();

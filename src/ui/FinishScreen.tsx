@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { confirmSound } from '../core/audio';
 import { aliveEvents, eventTime, fmtClock, pickAthlete } from '../core/compute';
 import { addEvent, now, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
@@ -38,6 +39,7 @@ export function FinishScreen() {
     const t = now();
     if (t - lastTap.current < 120) return; // защита от дребезга одного касания
     lastTap.current = t;
+    confirmSound();
     buzz(60);
     setFlash(true);
     setTimeout(() => setFlash(false), 120);

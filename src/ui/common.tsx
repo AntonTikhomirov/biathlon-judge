@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { aliveEvents, eventTime, fmtClock, pickAthlete } from '../core/compute';
 import type { Athlete, Race, RaceEvent, Role } from '../core/types';
-import { clockOk, getState, now, setRace, setRole, syncClock, useStore } from '../core/store';
+import { soundPref, unlockAudio, confirmSound } from '../core/audio';
+import { clockOk, getState, now, refreshUsage, setRace, setRole, syncClock, useStore } from '../core/store';
 
 export const buzz = (ms: number | number[] = 40) => { try { navigator.vibrate?.(ms); } catch { /* нет вибро */ } };
 
@@ -187,6 +188,7 @@ export function JudgeMenu({ onClose }: { onClose: () => void }) {
   const s = useStore((s) => s);
   const [confirmExit, setConfirmExit] = useState(false);
   const [details, setDetails] = useState(false);
+  const [clicks, setClicks] = useState(() => soundPref.get('clicks'));
   const demo = !!s.race?.id.startsWith('DEMO');
   const age = s.clockAt ? Math.round((Date.now() - s.clockAt) / 60000) : null;
   const badClock = s.cloud && !demo && !clockOk(s);
@@ -198,14 +200,20 @@ export function JudgeMenu({ onClose }: { onClose: () => void }) {
       <div className="grid2btn">
         {s.cloud && !demo && <button className="big" onClick={() => syncClock()}>Сверить часы</button>}
         <button className="big" onClick={() => { document.documentElement.requestFullscreen?.().catch(() => {}); onClose(); }}>Во весь экран</button>
+        {s.role !== 'start' && s.role !== 'chief' && (
+          <button className={`big ${clicks ? '' : 'off'}`} aria-pressed={clicks} onClick={() => { const on = !clicks; soundPref.set('clicks', on); setClicks(on); unlockAudio(); if (on) confirmSound(); }}>
+            {clicks ? '🔔 Звук нажатий: вкл' : '🔕 Звук нажатий: выкл'}
+          </button>
+        )}
       </div>
-      <button className="linkbtn" onClick={() => setDetails(!details)}>{details ? '▴ Скрыть' : '▾ Связь, часы, хранилище'}</button>
+      <button className="linkbtn" onClick={() => { if (!details) refreshUsage(); setDetails(!details); }}>{details ? '▴ Скрыть' : '▾ Связь, часы, хранилище'}</button>
       {details && (
         <p className="muted" style={{ fontSize: 15 }}>
           Судья: <b>{s.judge || 'не указан'}</b><br />
           {demo ? 'Демо-гонка: данные только на этом телефоне.' : s.cloud ? <>Не отправлено: <b>{s.pending}</b>{s.lastSyncAt && <> · связь {fmtClock(s.lastSyncAt, false)}</>}{s.syncError && <> · ошибка: {s.syncError}</>}</> : 'Облако не настроено: данные только на этом телефоне.'}<br />
           Часы: поправка {s.clockOffset > 0 ? '+' : ''}{(s.clockOffset / 1000).toFixed(2)} с{age != null ? `, замер ${age} мин назад` : ', замера ещё не было'}{s.clockRtt != null && `, задержка ${s.clockRtt} мс`}<br />
           Хранилище: {s.storage === 'indexeddb' ? 'память телефона (переживёт выключение)' : 'ВРЕМЕННОЕ (данные пропадут при закрытии!)'}
+          {s.usage && <><br />Занято: {s.usage.bytes != null ? `${(s.usage.bytes / 1048576).toFixed(1)} МБ` : 'н/д'}, гонок на телефоне: {s.usage.races}{s.usage.cleaned > 0 && `, при запуске убрано старых: ${s.usage.cleaned}`}<br /><span style={{ fontSize: 13 }}>Гонки старше 30 дней, где всё отправлено, удаляются с телефона сами (в облаке остаются). Неотправленное не удаляется.</span></>}
         </p>
       )}
       {!confirmExit ? <button className="big ghostdanger" onClick={() => setConfirmExit(true)}>Выйти из гонки</button> : (

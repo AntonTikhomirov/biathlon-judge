@@ -15,14 +15,14 @@ export function unlockAudio() {
 }
 
 /** Сигнал через `inMs` от текущего момента (точно по часам аудио, без задержек таймеров) */
-export function beepAt(inMs: number, long = false) {
+export function beepAt(inMs: number, long = false, freq?: number, durMs?: number) {
   if (!ctx) return;
   if (ctx.state === 'suspended') ctx.resume();
   const at = ctx.currentTime + Math.max(0, inMs) / 1000;
-  const dur = long ? 0.7 : 0.16;
+  const dur = durMs ? durMs / 1000 : long ? 0.7 : 0.16;
   const o = ctx.createOscillator(), g = ctx.createGain();
   o.type = 'square';
-  o.frequency.value = long ? 1320 : 880;
+  o.frequency.value = freq ?? (long ? 1320 : 880);
   g.gain.setValueAtTime(0.0001, at);
   g.gain.exponentialRampToValueAtTime(0.6, at + 0.01);
   g.gain.setValueAtTime(0.6, at + dur - 0.03);
@@ -67,7 +67,15 @@ export function speak(text: string) {
 export const announceText = (bib: number, name: string, say?: string) => `Номер ${bib}. ${say?.trim() || name}`;
 
 /** Настройки звука — свои на каждом телефоне */
+type SoundKey = 'beeps' | 'voice' | 'clicks';
 export const soundPref = {
-  get: (k: 'beeps' | 'voice') => localStorage.getItem('snd_' + k) !== '0',
-  set: (k: 'beeps' | 'voice', on: boolean) => localStorage.setItem('snd_' + k, on ? '1' : '0'),
+  get: (k: SoundKey) => localStorage.getItem('snd_' + k) !== '0',
+  set: (k: SoundKey, on: boolean) => localStorage.setItem('snd_' + k, on ? '1' : '0'),
 };
+
+/** Короткий «пик» — подтверждение, что нажатие записано (финиш, круг, промахи). Вызывать из обработчика касания. */
+export function confirmSound() {
+  if (!soundPref.get('clicks')) return;
+  unlockAudio();
+  beepAt(0, false, 1760, 110);
+}

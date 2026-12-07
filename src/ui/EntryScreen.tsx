@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { confirmSound } from '../core/audio';
 import { aliveEvents } from '../core/compute';
 import { addEvent, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
@@ -42,6 +43,7 @@ export function EntryScreen({ kind }: { kind: 'shot' | 'penalty' }) {
 
   const save = async (n: number) => {
     if (bib == null) return;
+    confirmSound();
     buzz([40, 40, 40]);
     await addEvent({ type: kind, bib, payload: kind === 'shot' ? { stage, misses: n, group: pick.group } : { stage, laps: n, group: pick.group }, supersedes: null });
     showToast(`№${bib} · рубеж ${stage} · ${n} ${kind === 'shot' ? plural(n, 'промах', 'промаха', 'промахов') : plural(n, 'круг', 'круга', 'кругов')} ✓`);
