@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { announceText, beepAt, canSpeak, ruVoice, soundPref, speak, stopBeeps, unlockAudio } from '../core/audio';
 import { aliveEvents, dayStart, fmtClock, fmtDur } from '../core/compute';
 import { addEvent, now, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
@@ -35,7 +36,58 @@ export function StartScreen() {
   }
   const plannedFirst = first ? dayStart(race.date) + first.startMs! : null;
 
+  // ---- звук: отсчёт 5 с и озвучка следующего участника ----
+  const [beeps, setBeeps] = useState(() => soundPref.get('beeps'));
+  const [voice, setVoice] = useState(() => soundPref.get('voice'));
+  const [hasVoice, setHasVoice] = useState(() => !!ruVoice());
+  useEffect(() => {
+    if (!canSpeak()) return;
+    const h = () => setHasVoice(!!ruVoice());
+    speechSynthesis.addEventListener('voiceschanged', h);
+    return () => speechSynthesis.removeEventListener('voiceschanged', h);
+  }, []);
+  useEffect(() => { const h = () => unlockAudio(); document.addEventListener('pointerdown', h); return () => document.removeEventListener('pointerdown', h); }, []);
+  // кого ждём: после СТАРТ — всех по интервалам; до СТАРТ — первого по времени протокола (если оно не относительное)
+  const targets = useMemo(() => {
+    if (race.startMode !== 'individual' || !first) return [];
+    if (anchor) return scope.map((a) => ({ key: `${anchor.id}:${a.group}#${a.bib}`, a, at: anchor.payload.t! + (a.startMs! - first.startMs!) }));
+    if (!race.relativeStart && plannedFirst) return [{ key: `plan:${first.group}#${first.bib}`, a: first, at: plannedFirst }];
+    return [];
+  }, [race, anchor?.id, group, first?.bib]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fired = useRef(new Set<string>());
+  const cfg = useRef({ beeps, voice, targets });
+  cfg.current = { beeps, voice, targets };
+  useEffect(() => () => { stopBeeps(); if (canSpeak()) speechSynthesis.cancel(); }, [anchor?.id]);
+  useEffect(() => {
+    const i = setInterval(() => {
+      const { beeps, voice, targets } = cfg.current;
+      const t0 = now();
+      targets.forEach((x, k) => {
+        const left = x.at - t0;
+        if (left < -1000 || left > 20000) return;
+        const prev = k > 0 ? targets[k - 1].at : -Infinity;
+        const lead = Math.max(6500, Math.min(15000, x.at - prev - 3000)); // успеть сказать до сигналов
+        if (voice && left <= lead && left > lead - 4000 && !fired.current.has('v' + x.key)) {
+          fired.current.add('v' + x.key);
+          speak(announceText(x.a.bib, x.a.name, x.a.say));
+        }
+        if (beeps && left <= 6000 && left > 0 && !fired.current.has('b' + x.key)) {
+          fired.current.add('b' + x.key);
+          for (let s = 5; s >= 0; s--) { const d = left - s * 1000; if (d > 30) beepAt(d, s === 0); }
+        }
+      });
+    }, 100);
+    return () => clearInterval(i);
+  }, []);
+  const toggle = (k: 'beeps' | 'voice', on: boolean) => {
+    unlockAudio();
+    soundPref.set(k, on);
+    if (k === 'beeps') { setBeeps(on); if (!on) stopBeeps(); else beepAt(0); }
+    else { setVoice(on); if (on) speak('Озвучка включена'); else if (canSpeak()) speechSynthesis.cancel(); }
+  };
+
   const doStart = async () => {
+    unlockAudio();
     const at = now();
     buzz([80, 40, 80]);
     await addEvent({ type: 'start', bib: null, payload: { t: at, group }, supersedes: null }, Date.now());
@@ -49,6 +101,12 @@ export function StartScreen() {
         <div className="seg" style={{ padding: '8px 8px 0' }}>
           <button className={group == null ? 'on' : ''} onClick={() => setGroup(null)}>Все</button>
           {groups.map((g) => <button key={g} className={group === g ? 'on' : ''} onClick={() => setGroup(g)}>{g}</button>)}
+        </div>
+      )}
+      {race.startMode === 'individual' && (
+        <div className="soundrow">
+          <button className={beeps ? 'on' : ''} aria-pressed={beeps} onClick={() => toggle('beeps', !beeps)}>{beeps ? '🔔' : '🔕'} Отсчёт 5 с</button>
+          <button className={voice ? 'on' : ''} aria-pressed={voice} onClick={() => toggle('voice', !voice)}>{voice ? '🗣' : '🤐'} Имена{voice && canSpeak() && !hasVoice ? ' (нет голоса)' : ''}</button>
         </div>
       )}
       <div className="startinfo">

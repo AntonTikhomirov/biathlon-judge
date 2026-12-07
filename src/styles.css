@@ -237,3 +237,7 @@ label.big, label.sbtn { cursor: pointer; }
 .sheetlbl { font-weight: 800; color: var(--muted); font-size: 15px; margin: 4px 4px -2px; }
 .finishbtn:disabled { background: #22262b; color: #6b747d; box-shadow: none; }
 .finishbtn.warnbtn { background: var(--warn); box-shadow: 0 6px 0 #a88a00; }
+.soundrow { display: flex; gap: 6px; padding: 8px 8px 0; }
+.soundrow button { flex: 1; min-height: 48px; border-radius: 12px; border: 2px solid var(--soft); background: transparent; color: var(--muted); font-weight: 800; font-size: 16px; }
+.soundrow button.on { border-color: var(--line); background: var(--paper); color: var(--ink); }
+.sbtn { white-space: nowrap; }

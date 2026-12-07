@@ -13,6 +13,8 @@ export interface Athlete {
   startMs?: number;
   /** вне конкурса: показывается с временем, но без места */
   ooc?: boolean;
+  /** как озвучивать на старте («+» перед ударной гласной), если синтезатор читает неправильно */
+  say?: string;
 }
 
 export interface Race {

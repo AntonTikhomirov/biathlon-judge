@@ -3,7 +3,8 @@ import QRCode from 'qrcode';
 import { akey, aliveEvents, compute, eventTime, fmtClock, pickAthlete, fmtDur, parseTimeOfDay, penaltyText, roleName, shotsLine, type ResultRow } from '../core/compute';
 import { buildAthletes, downloadTemplate, exportProtocol, FIELD_NAMES, guessMapping, readSheet, type Field, type Sheet as XSheet } from '../core/excel';
 import { addEvent, getState, importEvents, now, reloadCloud, setRace, setRole, syncClock, useStore } from '../core/store';
-import type { Race, RaceEvent, Status } from '../core/types';
+import type { Athlete, Race, RaceEvent, Status } from '../core/types';
+import { announceText, speak, unlockAudio } from '../core/audio';
 import { Clock, Sheet, SyncPill, useBack } from './common';
 import { RaceForm } from './Home';
 
@@ -172,6 +173,7 @@ function exportJson(race: Race, events: RaceEvent[]) {
 }
 
 function Athletes({ race }: { race: Race }) {
+  const [sayFor, setSayFor] = useState<Athlete | null>(null);
   const [sheet, setSheet] = useState<XSheet | null>(null);
   const [map, setMap] = useState<Partial<Record<Field, number>>>({});
   const [err, setErr] = useState('');
@@ -203,17 +205,41 @@ function Athletes({ race }: { race: Race }) {
           {preview.errors.slice(0, 10).map((e, i) => <div key={i} style={{ color: 'var(--bad)', fontWeight: 700 }}>{e}</div>)}
           {race.startMode === 'individual' && map.start == null && <div style={{ color: 'var(--bad)', fontWeight: 700 }}>Раздельный старт, но колонка времени старта не выбрана.</div>}
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-            <button className="big go" disabled={!preview.athletes.length} onClick={async () => { await setRace({ ...race, athletes: preview.athletes, relativeStart: preview.relativeStart, updatedAt: Date.now() }, { publish: true }); setSheet(null); }}>Принять и раздать судьям</button>
+            <button className="big go" disabled={!preview.athletes.length} onClick={async () => { await setRace({ ...race, athletes: keepSay(race.athletes, preview.athletes), relativeStart: preview.relativeStart, updatedAt: Date.now() }, { publish: true }); setSheet(null); }}>Принять и раздать судьям</button>
             <button className="big" onClick={() => setSheet(null)}>Отмена</button>
           </div>
         </div>
       )}
       <p className="muted">В протоколе: {race.athletes.length} участников, групп: {new Set(race.athletes.map((a) => a.group)).size}.</p>
       <table className="res">
-        <thead><tr><th>№</th><th>ФИО</th><th>Г.р.</th><th>Команда</th><th>Группа</th><th>Старт</th></tr></thead>
-        <tbody>{race.athletes.map((a) => <tr key={a.bib}><td className="num">{a.bib}</td><td>{a.name}</td><td>{a.year}</td><td>{a.team}</td><td>{a.group}</td><td>{a.startMs != null ? fmtDur(a.startMs, false).padStart(8, '0') : ''}</td></tr>)}</tbody>
+        <thead><tr><th>№</th><th>ФИО</th><th>Озвучка</th><th className="smhide">Г.р.</th><th className="smhide">Команда</th><th className="smhide">Группа</th><th>Старт</th></tr></thead>
+        <tbody>{race.athletes.map((a) => <tr key={akey(a)}><td className="num">{a.bib}</td><td>{a.name}</td><td><button className="sbtn" onClick={() => setSayFor(a)} aria-label={`Озвучка: ${a.name}`}>🔊{a.say ? ' ✓' : ''}</button></td><td className="smhide">{a.year}</td><td className="smhide">{a.team}</td><td className="smhide">{a.group}</td><td>{a.startMs != null ? fmtDur(a.startMs, false).padStart(8, '0') : ''}</td></tr>)}</tbody>
       </table>
+      {sayFor && <SaySheet race={race} a={sayFor} onClose={() => setSayFor(null)} />}
     </>
+  );
+}
+
+/** Повторная загрузка протокола не теряет поправленное произношение */
+const keepSay = (old: Athlete[], next: Athlete[]) => next.map((a) => ({ ...a, say: a.say ?? old.find((o) => o.name === a.name && o.say)?.say }));
+
+function SaySheet({ race, a, onClose }: { race: Race; a: Athlete; onClose: () => void }) {
+  const [v, setV] = useState(a.say ?? a.name);
+  const save = async (say: string | undefined) => {
+    await setRace({ ...race, athletes: race.athletes.map((x) => (akey(x) === akey(a) ? { ...x, say } : x)), updatedAt: Date.now() }, { publish: true });
+    onClose();
+  };
+  return (
+    <Sheet title={`№${a.bib} ${a.name}`} onClose={onClose}>
+      <p>Так стартёр услышит объявление. Если синтезатор ставит ударение не туда, поставьте <b>+</b> перед ударной гласной: <b>Абен+ов Арм+ан</b>. Можно написать и так, как слышится.</p>
+      <div className="field"><label htmlFor="say">Как произносить</label><input id="say" value={v} onChange={(e) => setV(e.target.value)} autoComplete="off" /></div>
+      <button className="big primary" onClick={() => { unlockAudio(); speak(announceText(a.bib, a.name, v)); }}>▶ Прослушать</button>
+      <div className="grid2btn">
+        <button className="big" onClick={() => save(undefined)}>Как в протоколе</button>
+        <button className="big go" onClick={() => save(v.trim() && v.trim() !== a.name ? v.trim() : undefined)}>Сохранить</button>
+      </div>
+      <p className="muted" style={{ fontSize: 14 }}>Голос на этом устройстве может звучать иначе, чем на телефоне стартёра: проверьте там же.</p>
+    </Sheet>
   );
 }
 
