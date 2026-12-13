@@ -2,7 +2,16 @@ import type ExcelJSType from 'exceljs';
 import { aliveEvents, compute, fmtClock, parseTimeOfDay, penaltyText, roleName, shotsLine } from './compute';
 import type { Athlete, Race, RaceEvent } from './types';
 
-const loadExcel = async (): Promise<typeof ExcelJSType> => ((await import('exceljs')) as any).default ?? (await import('exceljs'));
+const loadExcel = async (): Promise<typeof ExcelJSType> => {
+  try {
+    const m: any = await import('exceljs');
+    return m.default ?? m;
+  } catch (e: any) {
+    // Устаревшая вкладка после обновления приложения: обработчик в main.tsx перезагрузит страницу
+    if (/dynamically imported module|Importing a module script failed/i.test(String(e?.message ?? e))) throw new Error('приложение обновилось, страница перезагружается — выберите файл ещё раз');
+    throw e;
+  }
+};
 
 export type Field = 'bib' | 'name' | 'year' | 'team' | 'region' | 'group' | 'start' | 'ooc';
 export const FIELD_NAMES: Record<Field, string> = { bib: 'Номер', name: 'ФИО', year: 'Год рожд.', team: 'Команда', region: 'Регион / город', group: 'Группа', start: 'Время старта', ooc: 'Вне конкурса' };
