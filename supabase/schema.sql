@@ -28,7 +28,12 @@ create index if not exists events_race_seq on events (race_id, seq);
 create or replace function server_time() returns bigint
 language sql stable as $$ select (extract(epoch from clock_timestamp()) * 1000)::bigint $$;
 
--- Доступ: внутреннее некоммерческое использование, «секрет» — код гонки.
+-- Доступ: код гонки — ключ. Клиент шлёт его заголовком x-race-id, и anon видит/пишет
+-- только строки этой гонки. Перечислить чужие гонки или прочитать их без кода нельзя.
+-- Применять ПОСЛЕ выкладки приложения, которое шлёт заголовок (иначе старые клиенты получат пустоту).
+create or replace function req_race() returns text
+language sql stable as $$ select nullif(current_setting('request.headers', true)::json ->> 'x-race-id', '') $$;
+
 alter table races enable row level security;
 alter table events enable row level security;
 drop policy if exists races_read on races;
@@ -36,12 +41,14 @@ drop policy if exists races_write on races;
 drop policy if exists races_update on races;
 drop policy if exists events_read on events;
 drop policy if exists events_insert on events;
-create policy races_read on races for select to anon using (true);
-create policy races_write on races for insert to anon with check (true);
-create policy races_update on races for update to anon using (true);
-create policy events_read on events for select to anon using (true);
-create policy events_insert on events for insert to anon with check (true);
+create policy races_read on races for select to anon using (id = req_race());
+create policy races_write on races for insert to anon with check (id = req_race());
+create policy races_update on races for update to anon using (id = req_race()) with check (id = req_race());
+create policy events_read on events for select to anon using (race_id = req_race());
+create policy events_insert on events for insert to anon with check (race_id = req_race());
+revoke all on races, events from anon;
 grant select, insert, update on races to anon;
 grant select, insert on events to anon;
 grant usage, select on sequence events_seq_seq to anon;
 grant execute on function server_time() to anon;
+grant execute on function req_race() to anon;

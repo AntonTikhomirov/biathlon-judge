@@ -53,7 +53,7 @@ export function parseTimeOfDay(v: unknown): number | undefined {
   if (v instanceof Date) {
     return ((v.getUTCHours() * 60 + v.getUTCMinutes()) * 60 + v.getUTCSeconds()) * 1000;
   }
-  const m = String(v).trim().match(/^(\d{1,2})[:.\-](\d{2})(?:[:.\-](\d{2}))?(?:[.,](\d))?$/);
+  const m = String(v).trim().match(/^(\d{1,2})[:.-](\d{2})(?:[:.-](\d{2}))?(?:[.,](\d))?$/);
   if (!m) return undefined;
   return ((+m[1] * 60 + +m[2]) * 60 + +(m[3] ?? 0)) * 1000 + +(m[4] ?? 0) * 100;
 }
@@ -148,6 +148,16 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
   }
   unassigned.sort((a, b) => (a.payload.t ?? 0) - (b.payload.t ?? 0));
   for (const u of unassigned) problems.push({ key: 'ua' + u.id, level: 'warn', bib: null, text: `Финишная отметка ${fmtClock(u.payload.t!)} без номера`, eventIds: [u.id] });
+
+  // Несколько действующих СТАРТов одной группы (стартёр и главный, повторное нажатие):
+  // считаем от последнего, но показываем главному — пусть отменит лишний
+  const startsBy = new Map<string, RaceEvent[]>();
+  for (const s of starts) startsBy.set(s.payload.group ?? '', [...(startsBy.get(s.payload.group ?? '') ?? []), s]);
+  for (const [g, arr] of startsBy) {
+    if (arr.length < 2) continue;
+    const sorted = [...arr].sort((x, y) => x.payload.t! - y.payload.t!);
+    problems.push({ key: 'dups' + g, level: 'warn', bib: null, text: `СТАРТ${g ? ` «${g}»` : ''} нажат ${arr.length} раза (${sorted.map((x) => `${fmtClock(x.payload.t!)} — ${roleName(x.role)}`).join(', ')}). Считаем от последнего; лишний отмените.`, eventIds: sorted.map((x) => x.id) });
+  }
 
   const d0 = dayStart(race.date);
   // Ноль гонки: нажатие СТАРТ (судья на старте или главный). Для раздельного старта

@@ -8,16 +8,22 @@ export function cloudConfig(): { url: string; key: string } | null {
   return url && key ? { url, key } : null;
 }
 
-let client: SupabaseClient | null = null;
-let clientFor = '';
-export function cloud(): SupabaseClient | null {
+/**
+ * Клиент на конкретную гонку. Код гонки уходит заголовком x-race-id, а политики RLS
+ * в базе отдают и принимают строки только этой гонки: без кода ничего не прочитать
+ * и не перечислить (см. supabase/schema.sql).
+ */
+const clients = new Map<string, SupabaseClient>();
+export function cloud(raceId = ''): SupabaseClient | null {
   const c = cloudConfig();
   if (!c) return null;
-  if (!client || clientFor !== c.url + c.key) {
-    client = createClient(c.url, c.key, { auth: { persistSession: false } });
-    clientFor = c.url + c.key;
+  const k = `${c.url}|${c.key}|${raceId}`;
+  let cl = clients.get(k);
+  if (!cl) {
+    cl = createClient(c.url, c.key, { auth: { persistSession: false }, global: { headers: raceId ? { 'x-race-id': raceId } : {} } });
+    clients.set(k, cl);
   }
-  return client;
+  return cl;
 }
 
 const toRow = (e: RaceEvent) => ({
@@ -31,14 +37,17 @@ const fromRow = (r: any): RaceEvent => ({
 
 /** Пакетная отправка. Повтор безопасен: сервер игнорирует уже известные id. */
 export async function pushEvents(batch: RaceEvent[]): Promise<void> {
-  const c = cloud();
+  if (!batch.length) return;
+  const raceId = batch[0].raceId;
+  if (batch.some((e) => e.raceId !== raceId)) throw new Error('пакет из разных гонок');
+  const c = cloud(raceId);
   if (!c) throw new Error('no cloud');
   const { error } = await c.from('events').upsert(batch.map(toRow), { onConflict: 'id', ignoreDuplicates: true });
   if (error) throw error;
 }
 
 export async function pullEvents(raceId: string, afterSeq: number): Promise<RaceEvent[]> {
-  const c = cloud();
+  const c = cloud(raceId);
   if (!c) return [];
   const { data, error } = await c.from('events').select('*').eq('race_id', raceId).gt('seq', afterSeq).order('seq').limit(1000);
   if (error) throw error;
@@ -46,14 +55,14 @@ export async function pullEvents(raceId: string, afterSeq: number): Promise<Race
 }
 
 export async function pushRace(r: Race): Promise<void> {
-  const c = cloud();
+  const c = cloud(r.id);
   if (!c) return;
   const { error } = await c.from('races').upsert({ id: r.id, data: r, updated_at: r.updatedAt });
   if (error) throw error;
 }
 
 export async function pullRace(id: string): Promise<Race | null> {
-  const c = cloud();
+  const c = cloud(id);
   if (!c) return null;
   const { data, error } = await c.from('races').select('data').eq('id', id).maybeSingle();
   if (error) throw error;

@@ -248,5 +248,6 @@ export function clockOk(s: State): boolean {
 
 export function newRaceId(): string {
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  return Array.from({ length: 6 }, () => abc[Math.floor(Math.random() * abc.length)]).join('');
+  // Код — единственный ключ доступа к гонке в облаке: берём криптослучайный (32^6 ≈ 1 млрд вариантов)
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => abc[b % abc.length]).join('');
 }
