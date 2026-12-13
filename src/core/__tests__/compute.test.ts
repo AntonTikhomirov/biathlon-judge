@@ -110,3 +110,16 @@ describe('штрафной круг: отметки проездов', () => {
     expect(r.laps).toBe(1);
   });
 });
+
+describe('двойной СТАРТ', () => {
+  it('считаем от последнего и показываем главному', () => {
+    const s1 = { ...ev('start', null, { t: d0 + 36000000 }), role: 'start' as const };
+    const s2 = { ...ev('start', null, { t: d0 + 36001000 }), role: 'chief' as const };
+    const r = compute(race({ type: 'ski', startMode: 'mass' }), [s1, s2, ev('finish', 1, { t: d0 + 36601000 })]);
+    expect(r.rows.find((x) => x.a.bib === 1)!.total).toBe(600000);
+    const p = r.problems.find((x) => x.key.startsWith('dups'))!;
+    expect(p.eventIds).toEqual([s1.id, s2.id]);
+    const after = compute(race({ type: 'ski', startMode: 'mass' }), [s1, s2, ev('void', null, {}, s1.id)]);
+    expect(after.problems.some((x) => x.key.startsWith('dups'))).toBe(false);
+  });
+});

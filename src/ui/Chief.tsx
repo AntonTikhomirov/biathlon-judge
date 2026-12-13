@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import { akey, aliveEvents, compute, eventTime, fmtClock, pickAthlete, fmtDur, parseTimeOfDay, penaltyText, roleName, shotsLine, type ResultRow } from '../core/compute';
-import { buildAthletes, downloadTemplate, exportProtocol, FIELD_NAMES, guessMapping, readSheet, type Field, type Sheet as XSheet } from '../core/excel';
+import { analyzeMapping, buildAthletes, downloadTemplate, exportProtocol, FIELD_NAMES, guessLevel, learnAliases, readSheet, type Field, type MappingResult, type Sheet as XSheet } from '../core/excel';
 import { addEvent, getState, importEvents, now, refreshUsage, reloadCloud, setRace, setRole, syncClock, useStore } from '../core/store';
 import type { Athlete, Race, RaceEvent, Status } from '../core/types';
 import { announceText, speak, unlockAudio } from '../core/audio';
@@ -176,36 +176,27 @@ function Athletes({ race }: { race: Race }) {
   const [sayFor, setSayFor] = useState<Athlete | null>(null);
   const [sheet, setSheet] = useState<XSheet | null>(null);
   const [map, setMap] = useState<Partial<Record<Field, number>>>({});
+  const [auto, setAuto] = useState<MappingResult | null>(null);
   const [err, setErr] = useState('');
   const preview = sheet ? buildAthletes(sheet, map) : null;
   return (
     <>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
         <label className="big primary" style={{ display: 'inline-flex', alignItems: 'center' }}>Загрузить стартовый протокол (xlsx)
-          <input type="file" accept=".xlsx" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; setErr(''); try { const s = await readSheet(f); setSheet(s); setMap(guessMapping(s.headers)); } catch (x: any) { setErr('Не удалось прочитать файл: ' + (x.message ?? x)); } e.target.value = ''; }} />
+          <input type="file" accept=".xlsx" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; setErr(''); try { const s = await readSheet(f); const a = analyzeMapping(s); setSheet(s); setAuto(a); setMap(a.map); } catch (x: any) { setErr('Не удалось прочитать файл: ' + (x.message ?? x)); } e.target.value = ''; }} />
         </label>
         <button className="big" onClick={downloadTemplate}>Скачать шаблон</button>
       </div>
       {err && <div className="err">{err}</div>}
       {sheet && preview && (
         <div className="note" style={{ marginBottom: 12 }}>
-          <b>Проверьте, какие колонки чем являются:</b>
-          <div className="grid2" style={{ marginTop: 8 }}>
-            {(Object.keys(FIELD_NAMES) as Field[]).map((f) => (
-              <div className="field" key={f}><label>{FIELD_NAMES[f]}</label>
-                <select value={map[f] ?? ''} onChange={(e) => setMap({ ...map, [f]: e.target.value === '' ? undefined : +e.target.value })}>
-                  <option value="">— нет —</option>
-                  {sheet.headers.map((h, i) => <option key={i} value={i}>{h} (напр. {String(sheet.rows[0]?.[i] ?? '')})</option>)}
-                </select>
-              </div>
-            ))}
-          </div>
+          <ColumnMap key={sheet.headers.join("|") + sheet.rows.length} sheet={sheet} auto={auto} map={map} onChange={setMap} />
           <p>Найдено участников: <b>{preview.athletes.length}</b>{preview.waves > 1 && <>, групп/забегов: <b>{preview.waves}</b> ({[...new Set(preview.athletes.map((a) => a.group))].join('; ')})</>}{preview.athletes.some((a) => a.ooc) && <>, вне конкурса: <b>{preview.athletes.filter((a) => a.ooc).length}</b></>}{preview.errors.length > 0 && <>, замечаний: <b>{preview.errors.length}</b></>}</p>
           {preview.relativeStart && <p>Время старта в файле — интервалы от первого старта (00:30, 01:00…). Ноль гонки задаёт судья на старте кнопкой СТАРТ{preview.waves > 1 ? ', отдельно для каждого забега' : ''}.</p>}
           {preview.errors.slice(0, 10).map((e, i) => <div key={i} style={{ color: 'var(--bad)', fontWeight: 700 }}>{e}</div>)}
           {race.startMode === 'individual' && map.start == null && <div style={{ color: 'var(--bad)', fontWeight: 700 }}>Раздельный старт, но колонка времени старта не выбрана.</div>}
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-            <button className="big go" disabled={!preview.athletes.length} onClick={async () => { await setRace({ ...race, athletes: keepSay(race.athletes, preview.athletes), relativeStart: preview.relativeStart, updatedAt: Date.now() }, { publish: true }); setSheet(null); }}>Принять и раздать судьям</button>
+            <button className="big go" disabled={!preview.athletes.length} onClick={async () => { learnAliases(sheet.headers, map); await setRace({ ...race, athletes: keepSay(race.athletes, preview.athletes), relativeStart: preview.relativeStart, updatedAt: Date.now() }, { publish: true }); setSheet(null); }}>Принять и раздать судьям</button>
             <button className="big" onClick={() => setSheet(null)}>Отмена</button>
           </div>
         </div>
@@ -216,6 +207,60 @@ function Athletes({ race }: { race: Race }) {
         <tbody>{race.athletes.map((a) => <tr key={akey(a)}><td className="num">{a.bib}</td><td>{a.name}</td><td><button className="sbtn" onClick={() => setSayFor(a)} aria-label={`Озвучка: ${a.name}`}>🔊{a.say ? ' ✓' : ''}</button></td><td className="smhide">{a.year}</td><td className="smhide">{a.team}</td><td className="smhide">{a.group}</td><td>{a.startMs != null ? fmtDur(a.startMs, false).padStart(8, '0') : ''}</td></tr>)}</tbody>
       </table>
       {sayFor && <SaySheet race={race} a={sayFor} onClose={() => setSayFor(null)} />}
+    </>
+  );
+}
+
+const LEVEL_UI = {
+  ok: { text: 'авто', color: 'var(--go)' },
+  warn: { text: 'проверьте', color: 'var(--warn)' },
+  bad: { text: 'проверьте', color: 'var(--bad)' },
+  need: { text: 'укажите', color: 'var(--bad)' },
+  none: { text: 'нет', color: 'var(--muted)' },
+} as const;
+
+/** Колонки протокола: уверенные свёрнуты, спорные и ненайденные раскрыты для правки. */
+function ColumnMap({ sheet, auto, map, onChange }: { sheet: XSheet; auto: MappingResult | null; map: Partial<Record<Field, number>>; onChange: (m: Partial<Record<Field, number>>) => void }) {
+  const [open, setOpen] = useState<Set<Field>>(new Set());
+  const fields = Object.keys(FIELD_NAMES) as Field[];
+  const level = (f: Field): keyof typeof LEVEL_UI => {
+    const g = auto?.guesses.find((x) => x.field === f);
+    if (g && map[f] === g.col) return guessLevel(g);
+    if (map[f] != null) return 'ok'; // выбрано вручную
+    return f === 'bib' || f === 'name' ? 'need' : 'none';
+  };
+  const assigned = fields.filter((f) => map[f] != null);
+  const sure = assigned.filter((f) => level(f) === 'ok').length;
+  const taken = new Set(Object.values(map));
+  const loose = sheet.headers.map((h, i) => [h, i] as const).filter(([, i]) => !taken.has(i) && sheet.rows.some((r) => String(r[i] ?? '').trim()));
+  const sample = (i: number) => String(sheet.rows.find((r) => String(r[i] ?? '').trim())?.[i] ?? '');
+  return (
+    <>
+      <b>Колонки определены автоматически: уверенно {sure} из {assigned.length}.</b>
+      {sure < assigned.length && <span> Жёлтые и красные проверьте.</span>}
+      <div className="grid2" style={{ marginTop: 8 }}>
+        {fields.map((f) => {
+          const lv = level(f), ui = LEVEL_UI[lv], i = map[f];
+          const folded = lv === 'ok' && i != null && !open.has(f);
+          return (
+            <div className="field" key={f}>
+              <label>{FIELD_NAMES[f]} <span style={{ color: ui.color, fontWeight: 700 }}>· {ui.text}</span></label>
+              {folded ? (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <span style={{ flex: 1 }}>«{sheet.headers[i]}» <span className="muted">напр. {sample(i)}</span></span>
+                  <button className="sbtn" aria-label={`Изменить: ${FIELD_NAMES[f]}`} onClick={() => setOpen(new Set(open).add(f))}>✎</button>
+                </div>
+              ) : (
+                <select value={i ?? ''} style={{ borderColor: ui.color }} onChange={(e) => onChange({ ...map, [f]: e.target.value === '' ? undefined : +e.target.value })}>
+                  <option value="">— нет —</option>
+                  {sheet.headers.map((h, j) => <option key={j} value={j}>{h} (напр. {sample(j)})</option>)}
+                </select>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {loose.length > 0 && <p className="muted">Не используются: {loose.map(([h]) => `«${h}»`).join(', ')}.</p>}
     </>
   );
 }
