@@ -53,7 +53,7 @@ export function parseTimeOfDay(v: unknown): number | undefined {
   if (v instanceof Date) {
     return ((v.getUTCHours() * 60 + v.getUTCMinutes()) * 60 + v.getUTCSeconds()) * 1000;
   }
-  const m = String(v).trim().match(/^(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?(?:[.,](\d))?$/);
+  const m = String(v).trim().match(/^(\d{1,2})[:.\-](\d{2})(?:[:.\-](\d{2}))?(?:[.,](\d))?$/);
   if (!m) return undefined;
   return ((+m[1] * 60 + +m[2]) * 60 + +(m[3] ?? 0)) * 1000 + +(m[4] ?? 0) * 100;
 }

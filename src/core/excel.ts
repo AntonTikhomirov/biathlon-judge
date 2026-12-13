@@ -6,18 +6,172 @@ const loadExcel = async (): Promise<typeof ExcelJSType> => ((await import('excel
 
 export type Field = 'bib' | 'name' | 'year' | 'team' | 'region' | 'group' | 'start' | 'ooc';
 export const FIELD_NAMES: Record<Field, string> = { bib: 'Номер', name: 'ФИО', year: 'Год рожд.', team: 'Команда', region: 'Регион / город', group: 'Группа', start: 'Время старта', ooc: 'Вне конкурса' };
-const GUESS: Record<Field, RegExp> = {
-  bib: /^(№|ном|ст\.?\s*№|bib|nr|no\b|n$)/i,
-  name: /(фио|фамил|участник|спортсмен|name|ф\.и\.о)/i,
-  year: /(^г\.?\s*р\.?$|год|рожд|year|born)/i,
-  team: /(команд|клуб|организ|team|club|ДЮСШ)/i,
-  region: /(регион|город|област|region|city)/i,
-  ooc: /(вне\s*конк|^в\/?к$|ooc)/i,
-  group: /(групп|катег|класс|возраст|group|cat)/i,
-  start: /(старт|start|время)/i,
+export interface Sheet { headers: string[]; rows: unknown[][] }
+
+// ───────────────────────── Автоопределение колонок ─────────────────────────
+// Два слоя: заголовок (синонимы + выученный словарь) и значения столбца (классификаторы).
+// Итог = W_HEADER·заголовок + W_DATA·значения; затем поля раскладываются по разным колонкам
+// так, чтобы сумма была максимальной. Без внятного заголовка уверенность ≤ W_DATA,
+// поэтому «мягкие» поля (команда/регион) по одним значениям всегда попадают в «проверьте».
+const W_HEADER = 0.4;
+const W_DATA = 0.6;
+const FLOOR = 0.28; // ниже — поле не назначаем
+const AMBIGUOUS_CONF = 0.55;
+const AMBIGUOUS_MARGIN = 0.15;
+const ALIASES_KEY = 'col_aliases';
+const ORDER: Field[] = ['bib', 'name', 'year', 'start', 'group', 'team', 'region', 'ooc'];
+
+const norm = (h: string) => h.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+
+// Синонимы без \b: в JS \b не работает с кириллицей
+const HEADER_RX: Record<Field, [RegExp, number][]> = {
+  bib: [[/п\s*\/\s*п|^пп$|порядк/, -1], [/^№|^номер|^ном\.?$|нагрудн|старт\S*\s*(№|ном)|^ст\.?\s*№|^bib|^nr\.?$|^no\.?$|^n$/, 1]],
+  name: [[/фио|ф\.\s*и\.\s*о|фамил|участник|спортсмен|^name|^имя/, 1]],
+  year: [[/^г\.?\s*р\.?$|^гр$|год|рожд|^year|born|^yob/, 1]],
+  team: [[/команд|клуб|организ|^team|club|дюсш|школ|ведомств|обществ/, 1]],
+  region: [[/регион|город|област|^обл|region|city|страна|населен/, 1]],
+  ooc: [[/вне\s*конк|^в\/?к$|^ooc/, 1]],
+  group: [[/групп|катег|класс|возраст|забег|^group|^cat/, 1]],
+  start: [[/№|номер/, 0], [/старт|^start/, 1], [/время|^time/, 0.6]],
 };
 
-export interface Sheet { headers: string[]; rows: unknown[][] }
+function loadAliases(): Record<string, Field> {
+  try { return JSON.parse(globalThis.localStorage?.getItem(ALIASES_KEY) ?? '{}') ?? {}; } catch { return {}; }
+}
+
+/** Насколько заголовок похож на поле: −1…1 (−1 — точно не оно, например «№ п/п» для номера). */
+export function headerScore(field: Field, header: string, aliases = loadAliases()): number {
+  const h = norm(header);
+  if (!h) return 0;
+  const learned = aliases[h];
+  if (learned) return learned === field ? 1 : 0;
+  for (const [rx, s] of HEADER_RX[field]) if (rx.test(h)) return s;
+  return 0;
+}
+
+/** Выучить заголовки после принятого импорта: в следующий раз такие колонки определятся сразу. */
+export function learnAliases(headers: string[], map: Partial<Record<Field, number>>) {
+  try {
+    const ls = globalThis.localStorage;
+    if (!ls) return;
+    const a = loadAliases();
+    for (const [f, i] of Object.entries(map) as [Field, number | undefined][]) {
+      const h = i != null ? norm(headers[i] ?? '') : '';
+      if (h && !/^колонка \d+$/.test(h)) a[h] = f;
+    }
+    ls.setItem(ALIASES_KEY, JSON.stringify(a));
+  } catch { /* приватный режим, квота — не критично */ }
+}
+
+// ── классификаторы значений: доля «подходящих» непустых значений, 0…1 ──
+const str = (v: unknown) => (v instanceof Date ? '' : String(v ?? '').trim());
+const nonEmpty = (col: unknown[]) => col.filter((v) => v instanceof Date || str(v) !== '');
+const frac = (vals: unknown[], ok: (v: unknown) => boolean) => (vals.length ? vals.filter(ok).length / vals.length : 0);
+const uniqRatio = (vals: unknown[]) => (vals.length ? new Set(vals.map((v) => str(v).toLowerCase())).size / vals.length : 0);
+const asInt = (v: unknown) => (typeof v === 'number' ? v : /^\d+$/.test(str(v)) ? +str(v) : NaN);
+const THIS_YEAR = new Date().getFullYear();
+const isYear = (v: unknown) => { if (v instanceof Date) return true; const n = asInt(v); return Number.isInteger(n) && n >= 1930 && n <= THIS_YEAR; };
+const LETTERS = 'A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі';
+const NAME_RX = new RegExp(`^[${LETTERS}][${LETTERS}'’\\-]+(\\s+[${LETTERS}][${LETTERS}'’.\\-]*){1,3}$`);
+const isName = (v: unknown) => { const s = str(v); return NAME_RX.test(s) && s !== s.toUpperCase(); };
+const isText = (v: unknown) => typeof v === 'string' && new RegExp(`[${LETTERS}]`).test(v);
+const TEAM_KW = /дюсш|сдюш|сш|клуб|школ|ск |^ск|фк|цоп|олимп|академ|колледж|лицей|гимназ|team|club|динамо|спартак|кайрат/i;
+const REGION_KW = /^(вко|ско|зко|юко|ско|рк|кз|kz)$|област|обл\.?|район|р-н|^г\.|город|алматы|астана|нур-султан|караганд|шымкент|усть-камен|риддер|семей|павлодар|петропавл|костанай|кокшет|актоб|атырау|актау|тараз|талдык|туркест|кызылорд|жезказ|экибаст|алтай|зыряновск|россия|казахстан/i;
+const OOC_RX = /^(вк|в\/к|в\.к\.?|вне конкурса|\+|да|x|х|\*|ooc)$/i;
+const GROUP_RX = /^(м|ж|мж|юн|дев|мал|муж|жен|юниор|ветер|u|m|w|f)\S*\s*\d|^(мужчины|женщины|юноши|девушки|мальчики|девочки|юниоры|юниорки|ветераны)|\d{2,4}\s*[-–]\s*\d{2,4}|^[мжmwf]\s*\d{0,2}$/i;
+
+function categorical(vals: unknown[]) {
+  // текст, который повторяется (команды, регионы), но не похож на ФИО
+  const rep = Math.min(1, (1 - uniqRatio(vals)) * 2);
+  return frac(vals, isText) * (0.45 + 0.25 * rep) * (1 - 0.8 * frac(vals, isName));
+}
+
+const DATA_SCORERS: Record<Field, (vals: unknown[]) => number> = {
+  bib: (v) => {
+    const ints = frac(v, (x) => { const n = asInt(x); return Number.isInteger(n) && n >= 1 && n <= 9999; });
+    return ints * (1 - frac(v, isYear)) * (uniqRatio(v) > 0.3 || v.length < 4 ? 1 : 0.5);
+  },
+  name: (v) => frac(v, isName) * (0.6 + 0.4 * uniqRatio(v)),
+  year: (v) => frac(v, isYear),
+  team: (v) => Math.min(0.85, categorical(v) + 0.3 * frac(v, (x) => TEAM_KW.test(str(x)))),
+  region: (v) => Math.min(0.85, categorical(v) + 0.3 * frac(v, (x) => REGION_KW.test(str(x)))),
+  group: (v) => frac(v, (x) => GROUP_RX.test(str(x))) * (uniqRatio(v) < 0.8 || v.length < 4 ? 1 : 0.6),
+  start: (v) => frac(v, (x) => x instanceof Date || (typeof x === 'number' && x > 0 && x < 1) || (typeof x === 'string' && (parseTimeOfDay(x) != null || parseRel(x) != null))),
+  ooc: (v) => (v.length && frac(v, (x) => OOC_RX.test(str(x))) === 1 ? 0.9 : 0),
+};
+
+/** Насколько значения столбца похожи на поле, 0…1. */
+export function dataScore(field: Field, col: unknown[]): number {
+  return DATA_SCORERS[field](nonEmpty(col).slice(0, 300));
+}
+
+export interface FieldGuess { field: Field; col: number; confidence: number; margin: number; header: string; sample: string; basis: 'header' | 'data' | 'both' | 'learned' }
+export interface MappingResult { map: Partial<Record<Field, number>>; guesses: FieldGuess[]; ambiguous: Field[]; unassigned: number[] }
+
+export function guessLevel(g: FieldGuess): 'ok' | 'warn' | 'bad' {
+  if (g.confidence < 0.4) return 'bad';
+  if (g.confidence < AMBIGUOUS_CONF || g.margin < AMBIGUOUS_MARGIN) return 'warn';
+  return 'ok';
+}
+
+export function analyzeMapping(sheet: Sheet): MappingResult {
+  const aliases = loadAliases();
+  const { headers, rows } = sheet;
+  const width = Math.max(headers.length, ...rows.map((r) => r.length), 0);
+  const hasRows = rows.length > 0;
+  const cols = Array.from({ length: width }, (_, c) => rows.map((r) => r[c]));
+  const filled = cols.map((c) => nonEmpty(c).length > 0);
+  const H: Record<string, number[]> = {}, D: Record<string, number[]> = {}, S: Record<string, number[]> = {};
+  for (const f of ORDER) {
+    H[f] = cols.map((_, c) => headerScore(f, headers[c] ?? '', aliases));
+    D[f] = cols.map((col, c) => (filled[c] ? dataScore(f, col) : Math.max(0, H[f][c]) * 0.5)); // пустая колонка: верим заголовку наполовину
+    S[f] = cols.map((_, c) => (hasRows ? W_HEADER * H[f][c] + W_DATA * D[f][c] : H[f][c]));
+  }
+  // Глобальная раскладка: перебор по топ-4 кандидатам каждого поля, «не назначено» тоже вариант
+  const cands = ORDER.map((f) => S[f].map((s, c) => [s, c] as const).filter(([s]) => s >= FLOOR).sort((a, b) => b[0] - a[0]).slice(0, 4).map(([, c]) => c));
+  let best = -1, bestPick: (number | -1)[] = [];
+  const pick: (number | -1)[] = [], used = new Set<number>();
+  const dfs = (i: number, sum: number) => {
+    if (i === ORDER.length) { if (sum > best + 1e-9) { best = sum; bestPick = [...pick]; } return; }
+    for (const c of cands[i]) {
+      if (used.has(c)) continue;
+      used.add(c); pick.push(c); dfs(i + 1, sum + S[ORDER[i]][c]); pick.pop(); used.delete(c);
+    }
+    pick.push(-1); dfs(i + 1, sum); pick.pop();
+  };
+  dfs(0, 0);
+  const map: Partial<Record<Field, number>> = {};
+  const guesses: FieldGuess[] = [];
+  ORDER.forEach((f, i) => {
+    const c = bestPick[i];
+    if (c == null || c < 0) return;
+    map[f] = c;
+    const s = S[f][c];
+    const otherCol = Math.max(0, ...S[f].filter((_, j) => j !== c));
+    const otherField = Math.max(0, ...ORDER.filter((g) => g !== f).map((g) => S[g][c]));
+    const learned = aliases[norm(headers[c] ?? '')] === f;
+    const h = H[f][c] > 0, d = hasRows && filled[c] && D[f][c] >= 0.5;
+    guesses.push({
+      field: f, col: c,
+      confidence: Math.max(0, Math.min(1, s)),
+      margin: Math.max(0, s - Math.max(otherCol, otherField)),
+      header: headers[c] ?? '',
+      sample: (() => { const v = nonEmpty(cols[c])[0]; return v instanceof Date ? v.toISOString().slice(0, 10) : str(v); })(),
+      basis: learned ? 'learned' : h && d ? 'both' : h ? 'header' : 'data',
+    });
+  });
+  const taken = new Set(Object.values(map));
+  return {
+    map, guesses,
+    ambiguous: guesses.filter((g) => guessLevel(g) !== 'ok').map((g) => g.field),
+    unassigned: cols.map((_, c) => c).filter((c) => !taken.has(c) && (filled[c] || (headers[c] ?? '').trim() !== '')),
+  };
+}
+
+/** Старый API: только по заголовкам. */
+export function guessMapping(headers: string[]): Partial<Record<Field, number>> {
+  return analyzeMapping({ headers, rows: [] }).map;
+}
 
 const cellVal = (v: any): unknown => {
   if (v == null) return '';
@@ -30,36 +184,45 @@ const cellVal = (v: any): unknown => {
   return v;
 };
 
+/** Таблица → заголовки + строки. Строка заголовков — та, где узнаётся больше всего полей. */
+export function sheetFromGrid(all: unknown[][]): Sheet {
+  const aliases = loadAliases();
+  const rowFields = (r: unknown[]) => ORDER.filter((f) => r.some((c) => typeof c === 'string' && headerScore(f, c, aliases) >= 0.6)).length;
+  let hi = 0, bestScore = 0;
+  for (let i = 0; i < Math.min(20, all.length); i++) {
+    const s = rowFields(all[i]);
+    if (s > bestScore) { bestScore = s; hi = i; }
+  }
+  // Заголовков не нашли, а первая строка уже с числами — значит, шапки нет вовсе
+  const noHeader = bestScore === 0 && (all[0] ?? []).some((c) => typeof c === 'number');
+  const headers = noHeader ? [] : (all[hi] ?? []).map((c) => String(c ?? '').trim());
+  const body = noHeader ? all : all.slice(hi + 1);
+  const width = Math.max(headers.length, ...body.map((r) => r.length), 0);
+  for (let i = 0; i < width; i++) if (!headers[i]) headers[i] = `Колонка ${i + 1}`;
+  return { headers, rows: body.filter((r) => r.some((c) => c instanceof Date || String(c ?? '').trim() !== '')) };
+}
+
 export async function readSheet(file: File): Promise<Sheet> {
   const ExcelJS = await loadExcel();
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(await file.arrayBuffer());
-  const ws = wb.worksheets[0];
-  const all: unknown[][] = [];
-  ws.eachRow({ includeEmpty: false }, (row) => {
-    const vals = (row.values as any[]).slice(1).map(cellVal);
-    all.push(vals);
-  });
-  // строка заголовков — первая из первых 15, где угадывается ≥2 поля
-  let hi = 0, bestScore = -1;
-  for (let i = 0; i < Math.min(15, all.length); i++) {
-    const score = (Object.keys(GUESS) as Field[]).filter((f) => all[i].some((c) => GUESS[f].test(String(c ?? '').trim()))).length;
-    if (score > bestScore) { bestScore = score; hi = i; }
+  let best: Sheet | null = null;
+  for (const ws of wb.worksheets) {
+    const grid: unknown[][] = [];
+    for (let r = 1; r <= ws.rowCount; r++) {
+      const row = ws.getRow(r);
+      const vals: unknown[] = [];
+      for (let c = 1; c <= ws.columnCount; c++) vals.push(cellVal(row.getCell(c).value));
+      while (vals.length && str(vals[vals.length - 1]) === '' && !(vals[vals.length - 1] instanceof Date)) vals.pop();
+      if (vals.length) grid.push(vals);
+    }
+    // getCell(...).value у ExcelJS для части объединения отдаёт значение главной ячейки —
+    // так объединённые «Команда»/«Группа» на несколько строк разворачиваются сами (есть тест)
+    const s = sheetFromGrid(grid);
+    if (!best || s.rows.length > best.rows.length) best = s;
   }
-  const headers = (all[hi] ?? []).map((c) => String(c ?? '').trim());
-  const width = Math.max(headers.length, ...all.slice(hi + 1).map((r) => r.length));
-  while (headers.length < width) headers.push(`Колонка ${headers.length + 1}`);
-  return { headers, rows: all.slice(hi + 1).filter((r) => r.some((c) => String(c ?? '').trim() !== '')) };
-}
-
-export function guessMapping(headers: string[]): Partial<Record<Field, number>> {
-  const m: Partial<Record<Field, number>> = {};
-  const used = new Set<number>();
-  (['bib', 'name', 'year', 'group', 'team', 'region', 'start', 'ooc'] as Field[]).forEach((f) => {
-    const i = headers.findIndex((h, j) => !used.has(j) && GUESS[f].test(h));
-    if (i >= 0) { m[f] = i; used.add(i); }
-  });
-  return m;
+  if (!best) throw new Error('в файле нет листов');
+  return best;
 }
 
 /** Формат колонки старта: время суток (10:00:30) или смещение от первого старта (00:30,0 / 1:30). */
