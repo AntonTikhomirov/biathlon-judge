@@ -1,4 +1,7 @@
 import type { Athlete, Race, RaceEvent, Status } from './types';
+import { akey, eventTime, latestEv as latest, stateText, WaveIndex } from './resolve';
+
+export { akey, dayStart, eventTime } from './resolve';
 
 export function aliveEvents(events: RaceEvent[]): RaceEvent[] {
   const bySup = new Map<string, RaceEvent[]>();
@@ -58,28 +61,6 @@ export function parseTimeOfDay(v: unknown): number | undefined {
   return ((+m[1] * 60 + +m[2]) * 60 + +(m[3] ?? 0)) * 1000 + +(m[4] ?? 0) * 100;
 }
 
-export function dayStart(date: string): number {
-  return new Date(`${date}T00:00:00`).getTime();
-}
-
-export const akey = (a: Athlete) => `${a.group}#${a.bib}`;
-export const eventTime = (e: RaceEvent) => e.payload.t ?? e.capturedAt + e.clockOffset;
-
-/**
- * Участник по номеру. Номера могут повторяться в разных забегах: тогда берём
- * забег из события (судья выбрал), иначе — забег, стартовавший последним до момента записи.
- */
-export function pickAthlete(race: Race, aliveStarts: RaceEvent[], bib: number, group: string | null | undefined, t: number): { a: Athlete | null; cands: Athlete[] } {
-  const cands = race.athletes.filter((x) => x.bib === bib);
-  if (cands.length <= 1) return { a: cands[0] ?? null, cands };
-  if (group) { const g = cands.find((x) => x.group === group); if (g) return { a: g, cands }; }
-  let best: Athlete | null = null, bestT = -Infinity;
-  for (const c of cands) {
-    for (const st of aliveStarts) if (st.payload.group === c.group && st.payload.t! <= t && st.payload.t! > bestT) { bestT = st.payload.t!; best = c; }
-  }
-  return { a: best, cands };
-}
-
 export interface ResultRow {
   a: Athlete;
   status: Status | 'RUN';
@@ -103,6 +84,8 @@ export interface Problem {
   ak?: string;
   text: string;
   eventIds: string[];
+  /** запись, которой главный судья может назначить забег кнопкой */
+  wave?: { eventId: string; groups: string[] };
 }
 
 export interface Computed {
@@ -110,10 +93,8 @@ export interface Computed {
   groups: string[];
   problems: Problem[];
   unassigned: RaceEvent[];
-}
-
-function latest<T extends RaceEvent>(arr: T[]): T | undefined {
-  return arr.reduce<T | undefined>((b, e) => (!b || e.capturedAt + e.clockOffset >= b.capturedAt + b.clockOffset ? e : b), undefined);
+  /** кто чей: общий для экранов индекс забегов */
+  waves: WaveIndex;
 }
 
 export function compute(race: Race, events: RaceEvent[]): Computed {
@@ -125,6 +106,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
   const pens = new Map<string, RaceEvent[]>();
   const statuses = new Map<string, RaceEvent[]>();
   const starts: RaceEvent[] = ev.filter((e) => e.type === 'start');
+  const idx = new WaveIndex(race, ev);
 
   for (const e of ev) {
     if (e.type === 'start') continue;
@@ -132,12 +114,23 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
       if (e.type === 'finish') unassigned.push(e);
       continue;
     }
-    const { a: who, cands } = pickAthlete(race, starts, e.bib, e.payload.group, eventTime(e));
+    const who = idx.ownerOf(e);
     if (!who) {
+      const cands = idx.candidates(e.bib);
+      const how = idx.how.get(e.id);
       problems.push(cands.length
-        ? { key: 'amb' + e.id, level: 'error', bib: e.bib, text: `Номер ${e.bib} есть в нескольких забегах (${cands.map((c) => c.group).join(', ')}), непонятно чей (${roleName(e.role)})`, eventIds: [e.id] }
+        ? { key: 'amb' + e.id, level: 'error', bib: e.bib, text: `Номер ${e.bib} есть в нескольких забегах, запись «${describeShort(e)}» (${roleName(e.role)}, ${fmtClock(eventTime(e), false)}) не удалось отнести ни к одному${how ? `: ${how.cands.map((c) => `${c.a.group} — ${stateText(c)}`).join('; ')}` : ''}. Выберите забег.`, eventIds: [e.id], wave: { eventId: e.id, groups: cands.map((a) => a.group) } }
         : { key: 'unk' + e.id, level: 'error', bib: e.bib, text: `Номер ${e.bib} нет в стартовом протоколе (${roleName(e.role)})`, eventIds: [e.id] });
       continue;
+    }
+    // Автоприсвоение на телефоне делалось по тому, что телефон знал в тот момент (старт мог ещё не дойти).
+    // Перепроверяем по полному журналу: если картина другая — к главному судье.
+    if (e.payload.auto && e.type !== 'status') {
+      const r = idx.resolve(e.bib, eventTime(e), e.type === 'finish' || e.type === 'shot' || e.type === 'penalty' ? e.type : 'other', e.id);
+      const groups = idx.candidates(e.bib).map((a) => a.group);
+      if (r.mode === 'auto' && r.a !== who) problems.push({ key: 'wv' + e.id, level: 'error', bib: e.bib, ak: akey(who), text: `№${e.bib}: «${describeShort(e)}» (${roleName(e.role)}) записано в «${who.group}» автоматически, но по всем данным это «${r.a!.group}». Проверьте.`, eventIds: [e.id], wave: { eventId: e.id, groups } });
+      else if (r.mode === 'manual') problems.push({ key: 'wv' + e.id, level: 'warn', bib: e.bib, ak: akey(who), text: `№${e.bib}: «${describeShort(e)}» (${roleName(e.role)}) записано в «${who.group}» автоматически, но на трассе в тот момент было несколько №${e.bib} (${r.cands.filter((c) => c.state === 'run').map((c) => c.a.group).join(', ') || 'ни одного'}). Подтвердите забег.`, eventIds: [e.id], wave: { eventId: e.id, groups } });
+      else if (r.warn) problems.push({ key: 'wv' + e.id, level: 'warn', bib: e.bib, ak: akey(who), text: `№${e.bib} «${who.group}»: «${describeShort(e)}» — ${r.warn}. Может быть, это другой забег?`, eventIds: [e.id], wave: { eventId: e.id, groups } });
     }
     const k = akey(who);
     const push = (m: Map<string, RaceEvent[]>, kk: string) => { const a = m.get(kk) ?? []; a.push(e); m.set(kk, a); };
@@ -159,20 +152,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
     problems.push({ key: 'dups' + g, level: 'warn', bib: null, text: `СТАРТ${g ? ` «${g}»` : ''} нажат ${arr.length} раза (${sorted.map((x) => `${fmtClock(x.payload.t!)} — ${roleName(x.role)}`).join(', ')}). Считаем от последнего; лишний отмените.`, eventIds: sorted.map((x) => x.id) });
   }
 
-  const d0 = dayStart(race.date);
-  // Ноль гонки: нажатие СТАРТ (судья на старте или главный). Для раздельного старта
-  // остальным прибавляется интервал по протоколу относительно первого в группе/гонке.
-  const anchorFor = (group: string) => latest(starts.filter((s) => s.payload.group === group)) ?? latest(starts.filter((s) => !s.payload.group));
-  const firstMs = (group: string | null) => Math.min(...race.athletes.filter((a) => (group == null || a.group === group) && a.startMs != null).map((a) => a.startMs!));
-  const startFor = (a: Athlete): number | null => {
-    const anc = anchorFor(a.group);
-    if (race.startMode === 'individual') {
-      if (a.startMs == null) return null;
-      if (!anc) return race.relativeStart ? null : d0 + a.startMs; // старта ещё не нажимали — по протоколу
-      return anc.payload.t! + (a.startMs - firstMs(anc.payload.group ?? null));
-    }
-    return anc?.payload.t ?? null;
-  };
+  const startFor = idx.startOf;
 
   const stages = race.type === 'ski' ? 0 : race.stages;
   const rows: ResultRow[] = race.athletes.map((a) => {
@@ -245,11 +225,16 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
     }
   }
   rows.sort((x, y) => groups.indexOf(x.a.group || '—') - groups.indexOf(y.a.group || '—') || order[x.status] - order[y.status] || (x.total ?? Infinity) - (y.total ?? Infinity) || x.a.bib - y.a.bib);
-  return { rows, groups, problems, unassigned };
+  return { rows, groups, problems, unassigned, waves: idx };
 }
 
 export function roleName(r: string): string {
   return ({ start: 'старт', finish: 'финиш', shooting: 'стрельбище', penalty: 'штрафной круг', chief: 'главный судья' } as Record<string, string>)[r] ?? r;
+}
+
+function describeShort(e: RaceEvent): string {
+  const p = e.payload;
+  return e.type === 'finish' ? `финиш ${fmtClock(p.t!)}` : e.type === 'shot' ? `рубеж ${p.stage}: ${p.misses} пр.` : e.type === 'penalty' ? penaltyText(e) : e.type === 'status' ? `статус ${p.status}` : e.type;
 }
 
 /** Текст записи для журналов */

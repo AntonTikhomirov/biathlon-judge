@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { akey, aliveEvents, compute, eventTime, fmtClock, pickAthlete, fmtDur, parseTimeOfDay, penaltyText, roleName, shotsLine, type ResultRow } from '../core/compute';
+import { akey, aliveEvents, compute, eventTime, fmtClock, fmtDur, parseTimeOfDay, penaltyText, roleName, shotsLine, type ResultRow } from '../core/compute';
 import { analyzeMapping, buildAthletes, downloadTemplate, exportProtocol, FIELD_NAMES, guessLevel, learnAliases, readSheet, type Field, type MappingResult, type Sheet as XSheet } from '../core/excel';
 import { addEvent, getState, importEvents, now, refreshUsage, reloadCloud, setRace, setRole, syncClock, useStore } from '../core/store';
 import type { Athlete, Race, RaceEvent, Status } from '../core/types';
 import { announceText, speak, unlockAudio } from '../core/audio';
 import { Clock, Sheet, SyncPill, useBack } from './common';
+import { WaveIndex } from '../core/resolve';
 import { RaceForm } from './Home';
 
 type Tab = 'res' | 'prob' | 'log' | 'ath' | 'race' | 'link';
@@ -112,6 +113,9 @@ function Problems({ c, events, onOpen }: { c: ReturnType<typeof compute>; events
             return <button key={id} className="sbtn danger" onClick={() => voidEvent(e)}>Отменить {describe(e)}</button>;
           })}
           {p.bib == null && p.eventIds.length === 1 && <AssignBib e={byId.get(p.eventIds[0])!} />}
+          {p.wave && byId.get(p.wave.eventId) && p.wave.groups.map((g) => (
+            <button key={g} className="sbtn" onClick={() => setWave(byId.get(p.wave!.eventId)!, g)}>Это {g}</button>
+          ))}
           {p.eventIds.length === 1 && <button className="sbtn danger" onClick={() => voidEvent(byId.get(p.eventIds[0])!)}>Отменить запись</button>}
         </div>
       ))}
@@ -119,9 +123,17 @@ function Problems({ c, events, onOpen }: { c: ReturnType<typeof compute>; events
   );
 }
 
+/** главный судья назначает забег записи: новая запись с тем же содержимым и явным забегом */
+const setWave = (e: RaceEvent, group: string) => addEvent({ role: 'chief', type: e.type, bib: e.bib, payload: { ...e.payload, t: eventTime(e), group, auto: false, reason: 'забег назначен главным судьёй' }, supersedes: e.id });
+
 const voidEvent = (e: RaceEvent, reason = 'отменено главным судьёй') => addEvent({ role: 'chief', type: 'void', bib: e.bib, payload: { reason }, supersedes: e.id });
 
 function describe(e: RaceEvent): string {
+  const p = e.payload;
+  const w = e.type !== 'start' && e.type !== 'void' && p.group ? ` · ${p.group}${p.auto ? ' (авто)' : ''}` : '';
+  return describe0(e) + w;
+}
+function describe0(e: RaceEvent): string {
   const p = e.payload;
   switch (e.type) {
     case 'finish': return `финиш ${fmtClock(p.t!)}${e.bib == null ? ' без №' : ''}`;
@@ -355,8 +367,8 @@ function AthleteSheet({ race, ak, row, events, onClose }: { race: Race; ak: stri
   const a = race.athletes.find((x) => akey(x) === ak);
   const bib = a?.bib ?? 0;
   const alive = aliveEvents(events);
-  const starts = alive.filter((e) => e.type === 'start');
-  const mine = alive.filter((e) => e.bib === bib && e.type !== 'start' && pickAthlete(race, starts, bib, e.payload.group, eventTime(e)).a === a).sort((x, y) => x.capturedAt - y.capturedAt);
+  const idx = new WaveIndex(race, alive);
+  const mine = alive.filter((e) => e.bib === bib && e.type !== 'start' && idx.ownerOf(e) === a).sort((x, y) => x.capturedAt - y.capturedAt);
   const [ft, setFt] = useState('');
   const setStatus = (s: Status) => addEvent({ role: 'chief', type: 'status', bib, payload: { status: s, group: a?.group }, supersedes: null });
   return (
