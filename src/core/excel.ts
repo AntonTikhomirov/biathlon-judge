@@ -1,5 +1,5 @@
 import type ExcelJSType from 'exceljs';
-import { aliveEvents, compute, fmtClock, parseTimeOfDay, penaltyText, roleName, shotsLine } from './compute';
+import { aliveEvents, compute, sectionOf, fmtClock, parseTimeOfDay, penaltyText, roleName, shotsLine } from './compute';
 import type { Athlete, Race, RaceEvent } from './types';
 
 const loadExcel = async (): Promise<typeof ExcelJSType> => {
@@ -13,8 +13,8 @@ const loadExcel = async (): Promise<typeof ExcelJSType> => {
   }
 };
 
-export type Field = 'bib' | 'name' | 'year' | 'team' | 'region' | 'group' | 'start' | 'ooc';
-export const FIELD_NAMES: Record<Field, string> = { bib: 'Номер', name: 'ФИО', year: 'Год рожд.', team: 'Команда', region: 'Регион / город', group: 'Группа', start: 'Время старта', ooc: 'Вне конкурса' };
+export type Field = 'bib' | 'name' | 'year' | 'team' | 'region' | 'group' | 'cls' | 'start' | 'ooc';
+export const FIELD_NAMES: Record<Field, string> = { bib: 'Номер', name: 'ФИО', year: 'Год рожд.', team: 'Команда', region: 'Регион / город', group: 'Забег / группа', cls: 'Пол / зачёт', start: 'Время старта', ooc: 'Вне конкурса' };
 export interface Sheet { headers: string[]; rows: unknown[][] }
 
 // ───────────────────────── Автоопределение колонок ─────────────────────────
@@ -28,7 +28,7 @@ const FLOOR = 0.28; // ниже — поле не назначаем
 const AMBIGUOUS_CONF = 0.55;
 const AMBIGUOUS_MARGIN = 0.15;
 const ALIASES_KEY = 'col_aliases';
-const ORDER: Field[] = ['bib', 'name', 'year', 'start', 'group', 'team', 'region', 'ooc'];
+const ORDER: Field[] = ['bib', 'name', 'year', 'start', 'group', 'cls', 'team', 'region', 'ooc'];
 
 const norm = (h: string) => h.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 
@@ -41,6 +41,7 @@ const HEADER_RX: Record<Field, [RegExp, number][]> = {
   region: [[/регион|город|област|^обл|region|city|страна|населен/, 1]],
   ooc: [[/вне\s*конк|^в\/?к$|^ooc/, 1]],
   group: [[/групп|катег|класс|возраст|забег|^group|^cat/, 1]],
+  cls: [[/^пол$|^пол\s*\/|зач[её]т|^sex|^gender/, 1]],
   start: [[/№|номер/, 0], [/старт|^start/, 1], [/время|^time/, 0.6]],
 };
 
@@ -87,6 +88,7 @@ const isText = (v: unknown) => typeof v === 'string' && new RegExp(`[${LETTERS}]
 const TEAM_KW = /дюсш|сдюш|сш|клуб|школ|ск |^ск|фк|цоп|олимп|академ|колледж|лицей|гимназ|team|club|динамо|спартак|кайрат/i;
 const REGION_KW = /^(вко|ско|зко|юко|ско|рк|кз|kz)$|област|обл\.?|район|р-н|^г\.|город|алматы|астана|нур-султан|караганд|шымкент|усть-камен|риддер|семей|павлодар|петропавл|костанай|кокшет|актоб|атырау|актау|тараз|талдык|туркест|кызылорд|жезказ|экибаст|алтай|зыряновск|россия|казахстан/i;
 const OOC_RX = /^(вк|в\/к|в\.к\.?|вне конкурса|\+|да|x|х|\*|ooc)$/i;
+const CLS_RX = /^(м|ж|ю|д|юн|дев|муж|жен|мал|мальчики|девочки|юноши|девушки|мужчины|женщины|юниоры|юниорки|m|w|f|men|women)\.?$/i;
 const GROUP_RX = /^(м|ж|мж|юн|дев|мал|муж|жен|юниор|ветер|u|m|w|f)\S*\s*\d|^(мужчины|женщины|юноши|девушки|мальчики|девочки|юниоры|юниорки|ветераны)|\d{2,4}\s*[-–]\s*\d{2,4}|^[мжmwf]\s*\d{0,2}$/i;
 
 function categorical(vals: unknown[]) {
@@ -104,7 +106,8 @@ const DATA_SCORERS: Record<Field, (vals: unknown[]) => number> = {
   year: (v) => frac(v, isYear),
   team: (v) => Math.min(0.85, categorical(v) + 0.3 * frac(v, (x) => TEAM_KW.test(str(x)))),
   region: (v) => Math.min(0.85, categorical(v) + 0.3 * frac(v, (x) => REGION_KW.test(str(x)))),
-  group: (v) => frac(v, (x) => GROUP_RX.test(str(x))) * (uniqRatio(v) < 0.8 || v.length < 4 ? 1 : 0.6),
+  group: (v) => frac(v, (x) => GROUP_RX.test(str(x)) && !CLS_RX.test(str(x))) * (uniqRatio(v) < 0.8 || v.length < 4 ? 1 : 0.6),
+  cls: (v) => (v.length && frac(v, (x) => CLS_RX.test(str(x))) === 1 && (uniqRatio(v) <= 0.5 || v.length < 4) ? 0.85 : 0),
   start: (v) => frac(v, (x) => x instanceof Date || (typeof x === 'number' && x > 0 && x < 1) || (typeof x === 'string' && (parseTimeOfDay(x) != null || parseRel(x) != null))),
   ooc: (v) => (v.length && frac(v, (x) => OOC_RX.test(str(x))) === 1 ? 0.9 : 0),
 };
@@ -283,6 +286,7 @@ export function buildAthletes(sheet: Sheet, map: Partial<Record<Field, number>>,
       year: y instanceof Date ? String(y.getFullYear()) : String(y ?? '').trim() || undefined,
       team: team || undefined,
       group,
+      cls: String(get(r, 'cls') ?? '').trim() || undefined,
       startMs: start,
       ooc: map.ooc != null && !!String(get(r, 'ooc') ?? '').trim() ? true : undefined,
     });
@@ -311,11 +315,11 @@ export async function downloadTemplate() {
   const ExcelJS = await loadExcel();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Стартовый протокол');
-  ws.addRow(['Номер', 'ФИО', 'Год рожд.', 'Команда', 'Группа', 'Время старта']);
-  ws.addRow([1, 'Иванов Иван', 2010, 'ДЮСШ-1', 'М 14-15', '10:00:00']);
-  ws.addRow([2, 'Петрова Анна', 2011, 'ДЮСШ-2', 'Ж 14-15', '10:00:30']);
+  ws.addRow(['Номер', 'ФИО', 'Год рожд.', 'Команда', 'Группа', 'Пол', 'Время старта']);
+  ws.addRow([1, 'Иванов Иван', 2010, 'ДЮСШ-1', 'М 14-15', 'Юноши', '10:00:00']);
+  ws.addRow([2, 'Петрова Анна', 2011, 'ДЮСШ-2', 'Ж 14-15', 'Девушки', '10:00:30']);
   ws.getRow(1).font = { bold: true };
-  ws.columns.forEach((c, i) => (c.width = [8, 28, 10, 18, 12, 14][i]));
+  ws.columns.forEach((c, i) => (c.width = [8, 28, 10, 18, 12, 10, 14][i]));
   download(await wb.xlsx.writeBuffer() as ArrayBuffer, 'шаблон_стартового_протокола.xlsx');
 }
 
@@ -342,7 +346,7 @@ export async function exportProtocol(race: Race, events: RaceEvent[], approved =
     const h = ws.addRow(cols);
     h.font = { bold: true };
     h.eachCell((cell) => { cell.border = { bottom: { style: 'medium' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE9ECEF' } }; });
-    for (const r of c.rows.filter((x) => (x.a.group || '—') === g)) {
+    for (const r of c.rows.filter((x) => sectionOf(x.a) === g)) {
       const res = r.status === 'OK' ? (r.total != null ? dayFrac(r.total) : 'нет старта') : r.status === 'RUN' ? 'на трассе' : r.status;
       const row = ws.addRow([
         r.a.ooc ? 'ВК' : r.place ?? '', r.a.bib, r.a.name, r.a.year ?? '', r.a.team ?? '',
