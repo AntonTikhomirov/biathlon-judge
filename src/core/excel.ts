@@ -89,6 +89,8 @@ const TEAM_KW = /дюсш|сдюш|сш|клуб|школ|ск |^ск|фк|цо�
 const REGION_KW = /^(вко|ско|зко|юко|ско|рк|кз|kz)$|област|обл\.?|район|р-н|^г\.|город|алматы|астана|нур-султан|караганд|шымкент|усть-камен|риддер|семей|павлодар|петропавл|костанай|кокшет|актоб|атырау|актау|тараз|талдык|туркест|кызылорд|жезказ|экибаст|алтай|зыряновск|россия|казахстан/i;
 const OOC_RX = /^(вк|в\/к|в\.к\.?|вне конкурса|\+|да|x|х|\*|ooc)$/i;
 const CLS_RX = /^(м|ж|ю|д|юн|дев|муж|жен|мал|мальчики|девочки|юноши|девушки|мужчины|женщины|юниоры|юниорки|m|w|f|men|women)\.?$/i;
+/** «Юноши», «Д 15-16», «Девушки 2019 и мл.»: первое слово — пол */
+const isCls = (x: unknown) => CLS_RX.test(str(x).split(/[\s,]+/)[0] ?? '');
 const GROUP_RX = /^(м|ж|мж|юн|дев|мал|муж|жен|юниор|ветер|u|m|w|f)\S*\s*\d|^(мужчины|женщины|юноши|девушки|мальчики|девочки|юниоры|юниорки|ветераны)|\d{2,4}\s*[-–]\s*\d{2,4}|^[мжmwf]\s*\d{0,2}$/i;
 
 function categorical(vals: unknown[]) {
@@ -106,8 +108,8 @@ const DATA_SCORERS: Record<Field, (vals: unknown[]) => number> = {
   year: (v) => frac(v, isYear),
   team: (v) => Math.min(0.85, categorical(v) + 0.3 * frac(v, (x) => TEAM_KW.test(str(x)))),
   region: (v) => Math.min(0.85, categorical(v) + 0.3 * frac(v, (x) => REGION_KW.test(str(x)))),
-  group: (v) => frac(v, (x) => GROUP_RX.test(str(x)) && !CLS_RX.test(str(x))) * (uniqRatio(v) < 0.8 || v.length < 4 ? 1 : 0.6),
-  cls: (v) => (v.length && frac(v, (x) => CLS_RX.test(str(x))) === 1 && (uniqRatio(v) <= 0.5 || v.length < 4) ? 0.85 : 0),
+  group: (v) => frac(v, (x) => GROUP_RX.test(str(x)) && !isCls(x)) * (uniqRatio(v) < 0.8 || v.length < 4 ? 1 : 0.6),
+  cls: (v) => (v.length && frac(v, isCls) === 1 && (uniqRatio(v) < 0.9 || v.length < 8) ? 0.85 : 0),
   start: (v) => frac(v, (x) => x instanceof Date || (typeof x === 'number' && x > 0 && x < 1) || (typeof x === 'string' && (parseTimeOfDay(x) != null || parseRel(x) != null))),
   ooc: (v) => (v.length && frac(v, (x) => OOC_RX.test(str(x))) === 1 ? 0.9 : 0),
 };
