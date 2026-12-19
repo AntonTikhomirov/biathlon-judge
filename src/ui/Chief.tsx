@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
-import { akey, aliveEvents, compute, eventTime, fmtClock, pickAthlete, fmtDur, parseTimeOfDay, penaltyText, roleName, shotsLine, type ResultRow } from '../core/compute';
+import { akey, aliveEvents, compute, eventTime, fmtClock, pickAthlete, fmtDur, parseTimeOfDay, penaltyText, roleName, sectionOf, shotsLine, type ResultRow } from '../core/compute';
 import { analyzeMapping, buildAthletes, downloadTemplate, exportProtocol, FIELD_NAMES, guessLevel, learnAliases, readSheet, type Field, type MappingResult, type Sheet as XSheet } from '../core/excel';
 import { addEvent, getState, importEvents, now, refreshUsage, reloadCloud, setRace, setRole, syncClock, useStore } from '../core/store';
 import type { Athlete, Race, RaceEvent, Status } from '../core/types';
@@ -75,7 +75,7 @@ function Results({ race, rows, groups, onOpen }: { race: Race; rows: ResultRow[]
           <table className="res">
             <thead><tr><th>Место</th><th>№</th><th>ФИО</th><th className="smhide">Команда</th>{race.type !== 'ski' && <th>Стрельба</th>}{race.type === 'laps' && <th>Круги</th>}{race.type !== 'ski' && <th className="smhide">Штраф</th>}<th className="smhide">Финиш</th><th>Результат</th><th>Отст.</th><th className="smhide">Замечания</th></tr></thead>
             <tbody>
-              {rows.filter((r) => (r.a.group || '—') === g).map((r) => (
+              {rows.filter((r) => sectionOf(r.a) === g).map((r) => (
                 <tr key={akey(r.a)} className={`click ${r.flags.length ? 'flag' : ''}`} onClick={() => onOpen(akey(r.a))}>
                   <td className="num">{r.a.ooc ? 'ВК' : r.place ?? ''}</td>
                   <td className="num">{r.a.bib}</td>
