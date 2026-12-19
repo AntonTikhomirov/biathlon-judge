@@ -55,6 +55,8 @@ export interface RaceEvent {
     status?: Status;
     group?: string | null;
     reason?: string;
+    /** забег подставлен автоматически (номер есть в нескольких забегах) */
+    auto?: boolean;
   };
   capturedAt: number; // Date.now() устройства
   clockOffset: number; // поправка к серверу, мс
