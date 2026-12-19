@@ -349,7 +349,7 @@ export async function exportProtocol(race: Race, events: RaceEvent[], approved =
     h.font = { bold: true };
     h.eachCell((cell) => { cell.border = { bottom: { style: 'medium' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE9ECEF' } }; });
     for (const r of c.rows.filter((x) => sectionOf(x.a) === g)) {
-      const res = r.status === 'OK' ? (r.total != null ? dayFrac(r.total) : 'нет старта') : r.status === 'RUN' ? 'на трассе' : r.status;
+      const res = r.status === 'OK' ? (r.total != null ? dayFrac(r.total) : 'нет старта') : r.status === 'RUN' ? (r.closedT != null ? 'нет финиша' : 'на трассе') : r.status;
       const row = ws.addRow([
         r.a.ooc ? 'ВК' : r.place ?? '', r.a.bib, r.a.name, r.a.year ?? '', r.a.team ?? '',
         ...(stages ? [shotsLine(r), r.misses] : []),
@@ -377,7 +377,7 @@ export async function exportProtocol(race: Race, events: RaceEvent[], approved =
   const alive = new Set(aliveEvents(events).map((e) => e.id));
   [...events].sort((a, b) => a.capturedAt + a.clockOffset - (b.capturedAt + b.clockOffset)).forEach((e) => {
     const p = e.payload;
-    const data = e.type === 'finish' ? `финиш ${fmtClock(p.t!)}` : e.type === 'shot' ? `рубеж ${p.stage}: ${p.misses} пр.` : e.type === 'penalty' ? penaltyText(e) : e.type === 'status' ? `${p.status}${p.reason ? ' — ' + p.reason : ''}` : e.type === 'start' ? `старт ${p.group ?? 'всех'} ${fmtClock(p.t!)}` : `отмена${p.reason ? ' — ' + p.reason : ''}`;
+    const data = e.type === 'finish' ? `финиш ${fmtClock(p.t!)}` : e.type === 'shot' ? `рубеж ${p.stage}: ${p.misses} пр.` : e.type === 'penalty' ? penaltyText(e) : e.type === 'status' ? `${p.status}${p.reason ? ' — ' + p.reason : ''}` : e.type === 'start' ? `старт ${p.group ?? 'всех'} ${fmtClock(p.t!)}` : e.type === 'close' ? `стоп ${p.group ?? 'всех'} ${fmtClock(p.t!)}` : `отмена${p.reason ? ' — ' + p.reason : ''}`;
     log.addRow([fmtClock(e.capturedAt + e.clockOffset), e.judge || e.deviceId.slice(0, 6), roleName(e.role), e.type, e.bib ?? '', data, e.type === 'void' ? '' : alive.has(e.id) ? 'действует' : 'отменено', e.id, e.supersedes ?? '']);
   });
   [14, 16, 16, 9, 6, 30, 11, 38, 38].forEach((w, i) => (log.getColumn(i + 1).width = w));
