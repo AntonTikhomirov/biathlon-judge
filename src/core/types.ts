@@ -36,7 +36,7 @@ export interface Race {
   updatedAt: number;
 }
 
-export type EventType = 'finish' | 'shot' | 'penalty' | 'status' | 'start' | 'void';
+export type EventType = 'finish' | 'shot' | 'penalty' | 'status' | 'start' | 'close' | 'void';
 
 export interface RaceEvent {
   id: string;
@@ -46,7 +46,7 @@ export interface RaceEvent {
   role: Role;
   type: EventType;
   bib: number | null;
-  /** finish: t (мс epoch, по серверным часам); shot: stage, misses; penalty: один проезд штрафного круга (group); старые записи: stage, laps; status: status; start: t, group */
+  /** finish: t (мс epoch, по серверным часам); shot: stage, misses; penalty: один проезд штрафного круга (group); старые записи: stage, laps; status: status; start: t, group; close (стоп забега): t, group */
   payload: {
     t?: number;
     stage?: number;
