@@ -97,6 +97,12 @@ export interface Computed {
   waves: WaveIndex;
 }
 
+/** Раздел протокола: забег, а при заданном зачёте — «забег · зачёт». Места считаются внутри раздела. */
+export function sectionOf(a: Athlete): string {
+  const g = a.group || '—';
+  return a.cls ? `${g} · ${a.cls}` : g;
+}
+
 export function compute(race: Race, events: RaceEvent[]): Computed {
   const ev = aliveEvents(events);
   const problems: Problem[] = [];
@@ -207,10 +213,10 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
     return { a, status, startT, finishT, shots: shotArr, laps: lapsDone, misses, penaltyMs, total, place: null, gap: null, flags };
   });
 
-  const groups = [...new Set(race.athletes.map((a) => a.group || '—'))];
+  const groups = [...new Set(race.athletes.map(sectionOf))];
   const order = { OK: 0, RUN: 1, DNF: 2, DNS: 3, DSQ: 4 } as const;
   for (const g of groups) {
-    const gr = rows.filter((r) => (r.a.group || '—') === g);
+    const gr = rows.filter((r) => sectionOf(r.a) === g);
     gr.sort((x, y) => order[x.status] - order[y.status] || (x.total ?? Infinity) - (y.total ?? Infinity) || x.a.bib - y.a.bib);
     const best = gr.find((r) => r.total != null && !r.a.ooc)?.total ?? null;
     let place = 0, prev: number | null = null, n = 0;
@@ -224,7 +230,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
       r.gap = best != null ? r.total - best : null;
     }
   }
-  rows.sort((x, y) => groups.indexOf(x.a.group || '—') - groups.indexOf(y.a.group || '—') || order[x.status] - order[y.status] || (x.total ?? Infinity) - (y.total ?? Infinity) || x.a.bib - y.a.bib);
+  rows.sort((x, y) => groups.indexOf(sectionOf(x.a)) - groups.indexOf(sectionOf(y.a)) || order[x.status] - order[y.status] || (x.total ?? Infinity) - (y.total ?? Infinity) || x.a.bib - y.a.bib);
   return { rows, groups, problems, unassigned, waves: idx };
 }
 
