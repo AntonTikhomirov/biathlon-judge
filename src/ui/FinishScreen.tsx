@@ -4,6 +4,7 @@ import { aliveEvents, eventTime, fmtClock, pickAthlete } from '../core/compute';
 import { addEvent, now, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
 import { AthleteLine, buzz, JudgeBar, Keypad, Sheet, useAthletePick, useToast, useWakeLock, WaveSwitch } from './common';
+import { WaveTimers } from './WaveTimers';
 
 /**
  * Финиш. Два сценария на одном экране:
@@ -75,6 +76,7 @@ export function FinishScreen() {
   return (
     <div className="judge">
       <JudgeBar title="Финиш" sub={race.name} />
+      <WaveTimers compact />
       <div className="recent">
         <div className="hdr"><span>Отметки</span>{unassigned.length > 0 && <b>без номера: {unassigned.length}</b>}</div>
         {mine.length === 0 && <div className="row"><span className="n" style={{ whiteSpace: "normal" }}>Отметок пока нет. Жмите ФИНИШ в момент пересечения линии.</span></div>}

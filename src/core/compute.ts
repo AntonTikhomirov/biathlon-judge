@@ -1,4 +1,5 @@
 import type { Athlete, Race, RaceEvent, Status } from './types';
+import { closedAt, waveRuns } from './waves';
 
 export function aliveEvents(events: RaceEvent[]): RaceEvent[] {
   const bySup = new Map<string, RaceEvent[]>();
@@ -91,6 +92,8 @@ export interface ResultRow {
   misses: number;
   penaltyMs: number;
   total: number | null;
+  /** забег остановлен судьёй (кнопка «Стоп»): RUN тогда значит «нет финиша» */
+  closedT: number | null;
   place: number | null;
   gap: number | null;
   flags: string[];
@@ -133,7 +136,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
   const starts: RaceEvent[] = ev.filter((e) => e.type === 'start');
 
   for (const e of ev) {
-    if (e.type === 'start') continue;
+    if (e.type === 'start' || e.type === 'close') continue;
     if (e.bib == null) {
       if (e.type === 'finish') unassigned.push(e);
       continue;
@@ -181,6 +184,7 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
   };
 
   const stages = race.type === 'ski' ? 0 : race.stages;
+  const runs = waveRuns(race, ev);
   const rows: ResultRow[] = race.athletes.map((a) => {
     const flags: string[] = [];
     const k = akey(a);
@@ -230,7 +234,16 @@ export function compute(race: Race, events: RaceEvent[]): Computed {
       if (fl.length) problems.push({ key: 'fl' + k, level: 'warn', bib: a.bib, ak: k, text: `№${a.bib} ${a.name}: ${fl.join('; ')}`, eventIds: [] });
     }
     if (status === 'RUN' && !finishT) status = 'RUN';
-    return { a, status, startT, finishT, shots: shotArr, laps: lapsDone, misses, penaltyMs, total, place: null, gap: null, flags };
+    const closedT = closedAt(runs, a.group);
+    if (closedT != null && status === 'RUN') {
+      flags.push('нет финиша, забег остановлен');
+      problems.push({ key: 'cl' + k, level: 'warn', bib: a.bib, ak: k, text: `№${a.bib} ${a.name}: забег остановлен в ${fmtClock(closedT, false)}, а финиша нет. Присвойте отметку без номера или поставьте DNF/DNS`, eventIds: [] });
+    }
+    if (closedT != null && finishT != null && finishT > closedT) {
+      flags.push('финиш после остановки забега');
+      problems.push({ key: 'clf' + k, level: 'warn', bib: a.bib, ak: k, text: `№${a.bib} ${a.name}: финиш ${fmtClock(finishT)} позже остановки забега (${fmtClock(closedT, false)}). Проверьте номер`, eventIds: fin.map((f) => f.id) });
+    }
+    return { a, status, startT, finishT, shots: shotArr, laps: lapsDone, misses, penaltyMs, total, closedT, place: null, gap: null, flags };
   });
 
   const groups = [...new Set(race.athletes.map(sectionOf))];

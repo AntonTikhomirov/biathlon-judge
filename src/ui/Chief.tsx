@@ -7,6 +7,7 @@ import type { Athlete, Race, RaceEvent, Status } from '../core/types';
 import { announceText, speak, unlockAudio } from '../core/audio';
 import { Clock, Sheet, SyncPill, useBack } from './common';
 import { RaceForm } from './Home';
+import { WaveTimers } from './WaveTimers';
 
 type Tab = 'res' | 'prob' | 'log' | 'ath' | 'race' | 'link';
 
@@ -84,7 +85,7 @@ function Results({ race, rows, groups, onOpen }: { race: Race; rows: ResultRow[]
                   {race.type !== 'ski' && <td className="time">{shotsLine(r)}</td>}{race.type === 'laps' && <td className="time" style={{ color: r.finishT && r.laps !== r.misses ? 'var(--bad)' : undefined }}>{r.laps}</td>}
                   {race.type !== 'ski' && <td className="smhide">{r.penaltyMs ? fmtDur(r.penaltyMs, false) : ''}</td>}
                   <td className="smhide">{r.finishT ? fmtClock(r.finishT) : ''}</td>
-                  <td className="time">{r.status === 'OK' ? fmtDur(r.total, tenths) : r.status === 'RUN' ? <span className="muted">на трассе</span> : <b>{r.status}</b>}</td>
+                  <td className="time">{r.status === 'OK' ? fmtDur(r.total, tenths) : r.status === 'RUN' ? <span className="muted">{r.closedT != null ? 'нет финиша' : 'на трассе'}</span> : <b>{r.status}</b>}</td>
                   <td>{r.gap ? '+' + fmtDur(r.gap, tenths) : ''}</td>
                   <td className="smhide" style={{ color: 'var(--bad)', fontWeight: 700, fontSize: 14 }}>{r.flags.join('; ')}</td>
                 </tr>
@@ -129,6 +130,7 @@ function describe(e: RaceEvent): string {
     case 'penalty': return penaltyText(e);
     case 'status': return `статус ${p.status}`;
     case 'start': return `старт ${p.group ?? 'всех'} ${fmtClock(p.t!)}`;
+    case 'close': return `стоп ${p.group ?? 'всех'} ${fmtClock(p.t!)}`;
     default: return `отмена${p.reason ? ` (${p.reason})` : ''}`;
   }
 }
@@ -361,7 +363,7 @@ function AthleteSheet({ race, ak, row, events, onClose }: { race: Race; ak: stri
   const setStatus = (s: Status) => addEvent({ role: 'chief', type: 'status', bib, payload: { status: s, group: a?.group }, supersedes: null });
   return (
     <Sheet title={`№${bib} ${a?.name ?? ''}${a?.ooc ? ' (вне конкурса)' : ''}`} onClose={onClose}>
-      {row && <p>{a?.group} · {row.status === 'OK' ? `результат ${fmtDur(row.total, race.rounding === 'tenth')}` : row.status === 'RUN' ? 'на трассе' : row.status}{race.type !== 'ski' && ` · стрельба ${shotsLine(row)}`}</p>}
+      {row && <p>{a?.group} · {row.status === 'OK' ? `результат ${fmtDur(row.total, race.rounding === 'tenth')}` : row.status === 'RUN' ? (row.closedT != null ? 'нет финиша (забег остановлен)' : 'на трассе') : row.status}{race.type !== 'ski' && ` · стрельба ${shotsLine(row)}`}</p>}
       {row?.flags.length ? <div className="note">{row.flags.join('; ')}</div> : null}
       <div className="seg">
         {(['DNS', 'DNF', 'DSQ', 'OK'] as Status[]).map((s) => <button key={s} className={row?.status === s ? 'on' : ''} onClick={() => setStatus(s)}>{s === 'OK' ? 'снять статус' : s}</button>)}
@@ -399,6 +401,8 @@ function StartSheet({ race, events, onClose }: { race: Race; events: RaceEvent[]
           <button className="sbtn" disabled={parseTimeOfDay(manual) == null} onClick={() => { go(null, new Date(`${race.date}T00:00:00`).getTime() + parseTimeOfDay(manual)!); setManual(''); }}>Записать</button></div>
       </div>
       {starts.map((s) => <div key={s.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}><span style={{ flex: 1 }}>{describe(s)}</span><button className="sbtn danger" onClick={() => voidEvent(s)}>Отменить</button></div>)}
+      <div className="sheetlbl">Секундомеры забегов</div>
+      <WaveTimers />
     </Sheet>
   );
 }

@@ -4,6 +4,8 @@ import { aliveEvents, dayStart, fmtClock, fmtDur } from '../core/compute';
 import { addEvent, now, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
 import { buzz, JudgeBar, Sheet, useToast, useWakeLock } from './common';
+import { StopWaveSheet } from './WaveTimers';
+import { waveName, waveRuns, type WaveRun } from '../core/waves';
 
 /**
  * Старт. Одно нажатие СТАРТ = ноль гонки (или группы).
@@ -17,6 +19,7 @@ export function StartScreen() {
   const events = useStore((s) => s.events);
   const [group, setGroup] = useState<string | null>(() => (race0.relativeStart && new Set(race0.athletes.map((a) => a.group)).size > 1 ? race0.athletes[0]?.group ?? null : null));
   const [confirmVoid, setConfirmVoid] = useState<RaceEvent | null>(null);
+  const [askStop, setAskStop] = useState<WaveRun | null>(null);
   const [, tick] = useState(0);
   const [toast, showToast] = useToast();
   useEffect(() => { const i = setInterval(() => tick((x) => x + 1), 100); return () => clearInterval(i); }, []);
@@ -24,13 +27,15 @@ export function StartScreen() {
   const groups = useMemo(() => [...new Set(race.athletes.map((a) => a.group))], [race.athletes]);
   const starts = aliveEvents(events).filter((e) => e.type === 'start').sort((a, b) => b.payload.t! - a.payload.t!);
   const anchor = starts.find((s) => (s.payload.group ?? null) === group) ?? (group ? starts.find((s) => !s.payload.group) : undefined);
+  const run = anchor ? waveRuns(race, aliveEvents(events)).find((w) => w.start.id === anchor.id) : undefined;
+  const closed = run?.close ?? null;
   const scope = race.athletes.filter((a) => (group == null || a.group === group) && a.startMs != null).sort((a, b) => a.startMs! - b.startMs!);
   const first = scope[0];
   const t = now();
 
   // кто стартует следующим (раздельный старт)
   let next: { bib: number; name: string; in: number }[] = [];
-  if (anchor && race.startMode === 'individual' && first) {
+  if (anchor && !closed && race.startMode === 'individual' && first) {
     next = scope.map((a) => ({ bib: a.bib, name: a.name, in: anchor.payload.t! + (a.startMs! - first.startMs!) - t }))
       .filter((x) => x.in > -2000).slice(0, 4);
   }
@@ -121,8 +126,8 @@ export function StartScreen() {
           </>
         ) : (
           <>
-            <div className="lbl">От старта {fmtClock(anchor.payload.t!)}</div>
-            <div className="stopwatch">{fmtDur(t - anchor.payload.t!)}</div>
+            <div className="lbl">{closed ? `Забег остановлен в ${fmtClock(closed.payload.t!, false)}` : `От старта ${fmtClock(anchor.payload.t!)}`}</div>
+            <div className={`stopwatch ${closed ? 'stopped' : ''}`}>{fmtDur((closed?.payload.t ?? t) - anchor.payload.t!)}</div>
             {next.length > 0 && (
               <div className="nextlist">
                 {next.map((n, i) => (
@@ -133,7 +138,7 @@ export function StartScreen() {
                 ))}
               </div>
             )}
-            {race.startMode === 'individual' && next.length === 0 && <p className="hint">Все участники стартовали.</p>}
+            {!closed && race.startMode === 'individual' && next.length === 0 && <p className="hint">Все участники стартовали.</p>}
           </>
         )}
       </div>
@@ -141,7 +146,12 @@ export function StartScreen() {
         {!anchor ? (
           <button className="finishbtn" onPointerDown={(e) => { e.preventDefault(); doStart(); }}>СТАРТ<small>{group ?? (race.startMode === 'individual' ? `№${first?.bib ?? '—'}` : 'все группы')}</small></button>
         ) : (
-          <button className="big" style={{ width: '100%' }} onClick={() => setConfirmVoid(anchor)}>Ошибочный старт — отменить</button>
+          <div className="grid2btn">
+            {run && (closed
+              ? <button className="big" onClick={() => addEvent({ type: 'void', bib: null, payload: { reason: 'стоп забега отменён' }, supersedes: closed.id })}>Вернуть секундомер</button>
+              : <button className="big danger" onClick={() => setAskStop(run)} aria-label={`Остановить: ${waveName(run)}`}>■ Стоп забега</button>)}
+            <button className="big" onClick={() => setConfirmVoid(anchor)}>Ошибочный старт</button>
+          </div>
         )}
       </div>
       {confirmVoid && (
@@ -150,6 +160,7 @@ export function StartScreen() {
           <button className="big danger" onClick={async () => { await addEvent({ type: 'void', bib: null, payload: { reason: 'ошибочный старт' }, supersedes: confirmVoid.id }); setConfirmVoid(null); }}>Да, отменить старт</button>
         </Sheet>
       )}
+      {askStop && <StopWaveSheet w={askStop} onClose={() => setAskStop(null)} />}
       {toast}
     </div>
   );
