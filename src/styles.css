@@ -122,6 +122,8 @@ input, select { font: inherit; }
 .tile span { color: var(--muted); font-size: 15px; font-weight: 600; }
 .tile.dark { background: var(--act); color: #000; border-color: var(--act); }
 .tile.dark span { color: #0b0d10; }
+.tile.test { background: var(--warn); color: #000; border-color: var(--warn); }
+.tile.test span { color: #0b0d10; }
 .tile:disabled { opacity: .4; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { font-weight: 700; font-size: 15px; margin-left: 4px; }
@@ -129,6 +131,13 @@ input, select { font: inherit; }
 .codeinput { font-size: 36px !important; letter-spacing: 8px; text-transform: uppercase; font-weight: 900; text-align: center; }
 .err { background: var(--bad); color: #000; padding: 12px 14px; border-radius: 12px; font-weight: 700; }
 .note { background: var(--warn-bg); border: 2px solid var(--warn); padding: 10px 14px; border-radius: 12px; font-size: 15px; }
+.err a { color: #000; }
+.okbox { background: var(--go); color: #000; padding: 12px 14px; border-radius: 12px; font-weight: 800; font-size: 18px; }
+.checks { display: grid; gap: 6px; }
+.check { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 12px; border: 2px solid var(--soft); border-radius: 12px; background: var(--paper); font-size: 18px; font-weight: 700; }
+.check span { width: 24px; text-align: center; font-size: 24px; font-weight: 900; color: var(--muted); }
+.check.ok span { color: var(--go); }
+.check.bad span { color: var(--bad); }
 .seg { display: flex; gap: 6px; flex-wrap: wrap; }
 .seg button { flex: 1; min-height: 56px; min-width: 64px; border: 3px solid var(--line); background: var(--paper); border-radius: 12px; font-weight: 800; font-size: 16px; padding: 4px 8px; }
 .seg button.on { background: #fff; color: #000; }

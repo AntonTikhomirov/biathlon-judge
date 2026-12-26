@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { demoRace } from '../core/demo';
 import { getState, importEvents, joinRace, newRaceId, setRace, setRole, useStore } from '../core/store';
 import type { Race, RaceType } from '../core/types';
+import { LinkTest } from './LinkTest';
 import { RoleGrid, Sheet, TopBar } from './common';
 
 /**
  * Навигация:
  *  Главная (нет гонки) → «Подключиться» (код + фамилия) → Выбор роли → экран роли
  *                      → «Создать гонку» → Главный судья
+ *                      → «Тест» → проверка связи между телефонами
  *  Гонка выбрана, роль нет → Выбор роли (отсюда же — выход из гонки)
  *  С любого экрана роли: кнопка с названием роли в шапке → смена роли в один тап.
  */
@@ -15,10 +17,11 @@ export function Home() {
   const race = useStore((s) => s.race);
   const qs = new URLSearchParams(location.search);
   const linkCode = qs.get('race')?.toUpperCase() ?? null;
-  const [mode, setMode] = useState<'start' | 'join' | 'create'>(linkCode && race?.id !== linkCode ? 'join' : 'start');
+  const [mode, setMode] = useState<'start' | 'join' | 'create' | 'test'>(linkCode && race?.id !== linkCode ? 'join' : 'start');
 
   if (mode === 'create') return <CreateRace onBack={() => setMode('start')} />;
   if (mode === 'join') return <JoinPage initialCode={linkCode ?? ''} onBack={() => setMode('start')} onJoined={() => setMode('start')} />;
+  if (mode === 'test') return <LinkTest onBack={() => setMode('start')} />;
   if (race) return <RolePage onNewRace={() => setMode('create')} />;
 
   return (
@@ -26,6 +29,7 @@ export function Home() {
       <h1>Судья. Биатлон</h1>
       <p className="sub">Электронный дубль бумажного протокола: результаты сразу после финиша.</p>
       <div className="tiles">
+        <button className="tile test" onClick={() => setMode('test')}><span className="ic" aria-hidden>📡</span><div><b>Тест. Сначала нажми сюда</b><span>проверить связь между телефонами</span></div></button>
         <button className="tile dark" onClick={() => setMode('join')}><span className="ic" aria-hidden>📱</span><div><b>Подключиться к гонке</b><span>по коду или QR от главного судьи</span></div></button>
         <button className="tile" onClick={() => setMode('create')}><span className="ic" aria-hidden>📋</span><div><b>Создать гонку</b><span>для главного судьи</span></div></button>
         <button className="tile" onClick={async () => { const { race: r, events } = demoRace('DEMO' + newRaceId().slice(0, 2)); await setRace(r); await importEvents(events, true); }}>
