@@ -28,7 +28,7 @@ export function EntryScreen({ kind }: { kind: 'shot' | 'penalty' }) {
   const alive = useMemo(() => aliveEvents(events), [events]);
   const mine = alive.filter((e) => e.type === kind && e.deviceId === deviceId).sort((a, b) => b.capturedAt - a.capturedAt);
   const bib = buf ? Number(buf) : null;
-  const pick = useAthletePick(bib);
+  const pick = useAthletePick(bib, kind);
 
   const done = bib != null ? new Set(alive.filter((e) => e.type === kind && pick.owns(e)).map((e) => e.payload.stage!)) : new Set<number>();
   let auto = 1;
@@ -42,11 +42,11 @@ export function EntryScreen({ kind }: { kind: 'shot' | 'penalty' }) {
     : undefined;
 
   const save = async (n: number) => {
-    if (bib == null) return;
+    if (bib == null || !pick.a) return;
     confirmSound();
     buzz([40, 40, 40]);
-    await addEvent({ type: kind, bib, payload: kind === 'shot' ? { stage, misses: n, group: pick.group } : { stage, laps: n, group: pick.group }, supersedes: null });
-    showToast(`№${bib} · рубеж ${stage} · ${n} ${kind === 'shot' ? plural(n, 'промах', 'промаха', 'промахов') : plural(n, 'круг', 'круга', 'кругов')} ✓`);
+    await addEvent({ type: kind, bib, payload: kind === 'shot' ? { stage, misses: n, ...pick.wave() } : { stage, laps: n, ...pick.wave() }, supersedes: null });
+    showToast(`№${bib}${pick.group ? ` (${pick.group})` : ''} · рубеж ${stage} · ${n} ${kind === 'shot' ? plural(n, 'промах', 'промаха', 'промахов') : plural(n, 'круг', 'круга', 'кругов')} ✓`);
     setBuf('');
     setStageOverride(null);
   };
@@ -89,7 +89,7 @@ export function EntryScreen({ kind }: { kind: 'shot' | 'penalty' }) {
         <div className="counts">
           <div className="lbl">{kind === 'shot' ? 'ПРОМАХОВ' : 'ПРОЙДЕНО КРУГОВ'} — нажатие сохраняет</div>
           {[0, 1, 2, 3, 4, 5].map((n) => (
-            <button key={n} className={`cnt ${n === 0 ? 'zero' : ''} ${shotHint === n ? 'hint' : ''}`} disabled={bib == null} onClick={() => save(n)}>
+            <button key={n} className={`cnt ${n === 0 ? 'zero' : ''} ${shotHint === n ? 'hint' : ''}`} disabled={bib == null || !pick.a} onClick={() => save(n)}>
               {n}{n === 0 && <small>{kind === 'shot' ? 'чисто' : 'нет'}</small>}
             </button>
           ))}

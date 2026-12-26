@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { aliveEvents, eventTime, fmtClock, pickAthlete } from '../core/compute';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { aliveEvents, fmtClock } from '../core/compute';
+import { stateText, WaveIndex, waveLabel, type Cand, type Kind, type Resolution } from '../core/resolve';
 import type { Athlete, Race, RaceEvent, Role } from '../core/types';
 import { soundPref, unlockAudio, confirmSound } from '../core/audio';
 import { clockOk, getState, now, refreshUsage, setRace, setRole, syncClock, useStore } from '../core/store';
@@ -227,34 +228,96 @@ export function JudgeMenu({ onClose }: { onClose: () => void }) {
 }
 
 /**
- * Участник по набранному номеру. Если номер есть в нескольких забегах, берётся забег,
- * стартовавший последним; судья может переключить кнопкой «забег ⇄».
+ * Участник по набранному номеру. Номер может повторяться в разных забегах:
+ * тогда забег определяется сам по статусам (кто с этим номером сейчас на трассе).
+ * Если однозначно не получается — судья выбирает забег кнопкой «забег».
+ * at — момент отметки (по умолчанию сейчас), kind — что отмечаем.
  */
-export function useAthletePick(bib: number | null) {
+export function useAthletePick(bib: number | null, kind: Kind, at?: number) {
   const race = useStore((s) => s.race)!;
   const events = useStore((s) => s.events);
   const [ov, setOv] = useState<string | null>(null);
   useEffect(() => setOv(null), [bib]);
-  const starts = aliveEvents(events).filter((e) => e.type === 'start');
-  if (bib == null) return { a: null as Athlete | null, cands: [] as Athlete[], cycle: () => {}, group: undefined as string | undefined, owns: (_e: RaceEvent) => false };
-  const { a, cands } = pickAthlete(race, starts, bib, ov, now());
-  const cycle = () => { const i = a ? cands.indexOf(a) : -1; setOv(cands[(i + 1) % cands.length].group); };
-  const owns = (e: RaceEvent) => e.bib === bib && (cands.length <= 1 || pickAthlete(race, starts, bib, e.payload.group, eventTime(e)).a === a);
-  return { a, cands, cycle, group: cands.length > 1 ? a?.group : undefined, owns };
+  const idx = useMemo(() => new WaveIndex(race, aliveEvents(events)), [race, events]);
+  const r: Resolution = bib == null ? { a: null, mode: 'none', cands: [], best: null, warn: null } : idx.resolve(bib, at ?? now(), kind);
+  const chosen = ov != null ? r.cands.find((c) => c.a.group === ov) : undefined;
+  const a = chosen?.a ?? r.a;
+  const cand: Cand | undefined = r.cands.find((c) => c.a === a);
+  const multi = r.cands.length > 1;
+  return {
+    a, r, cand, idx,
+    cands: r.cands.map((c) => c.a),
+    multi,
+    /** забег выбран судьёй вручную */
+    manual: !!chosen,
+    /** забег подставлен автоматически */
+    auto: multi && !chosen && r.mode === 'auto',
+    choose: (g: string | null) => setOv(g),
+    group: multi ? a?.group : undefined,
+    /** что записать в событие: забег и как он выбран */
+    wave: (): { group?: string; auto?: boolean } => (multi && a ? { group: a.group, auto: !chosen } : {}),
+    /** то же для отметки в другой момент (присвоение номера ранней отметке финиша); null — забег не определён */
+    waveAt: (t: number, exclude?: string): { group?: string; auto?: boolean } | null => {
+      if (!multi || bib == null) return {};
+      if (chosen) return { group: chosen.a.group, auto: false };
+      const r2 = idx.resolve(bib, t, kind, exclude);
+      return r2.mode === 'auto' && r2.a ? { group: r2.a.group, auto: true } : null;
+    },
+    owns: (e: RaceEvent) => bib != null && a != null && e.bib === bib && idx.ownerOf(e) === a,
+  };
 }
+export type Pick = ReturnType<typeof useAthletePick>;
 
-export function WaveSwitch({ pick }: { pick: ReturnType<typeof useAthletePick> }) {
-  if (pick.cands.length < 2) return null;
+/** Список забегов с этим номером и что с каждым сейчас происходит */
+export function WaveChooser({ title, cands, best, current, onPick, onClose }: { title: string; cands: Cand[]; best?: Athlete | null; current?: Athlete | null; onPick: (g: string) => void; onClose: () => void }) {
   return (
-    <button className="stagebtn" aria-label="Сменить забег" onClick={pick.cycle}>
-      забег<b>⇄</b>
-    </button>
+    <Sheet title={title} onClose={onClose}>
+      {cands.map((c) => (
+        <button key={c.a.group} className={`big wavebtn ${c.state === 'run' ? 'run' : ''} ${current === c.a ? 'on' : ''}`} onClick={() => { buzz(20); onPick(c.a.group); onClose(); }}>
+          <b>{c.a.group}</b>
+          <span>{c.a.name} · {stateText(c)}{best === c.a ? ' · вероятнее всего' : ''}</span>
+        </button>
+      ))}
+    </Sheet>
   );
 }
 
-/** Строка про участника на панели номера */
-export function AthleteLine({ pick }: { pick: ReturnType<typeof useAthletePick> }) {
-  if (!pick.cands.length) return <span className="tag bad">Нет в протоколе</span>;
-  if (!pick.a) return <span className="tag warn">Номер есть в {pick.cands.length} забегах — нажмите «забег ⇄»</span>;
-  return <>{pick.a.name}{pick.a.ooc ? ' (ВК)' : ''}<small>{pick.a.group}{pick.a.team ? ` · ${pick.a.team}` : ''}</small></>;
+export function WaveSwitch({ pick }: { pick: Pick }) {
+  const [open, setOpen] = useState(false);
+  if (!pick.multi) return null;
+  const need = !pick.a;
+  return (
+    <>
+      <button className={`stagebtn ${need ? 'need' : ''}`} aria-label="Выбрать забег" onClick={() => setOpen(true)}>
+        забег<b>{need ? '?' : '⇄'}</b>
+      </button>
+      {open && <WaveChooser title={`№${pick.cands[0].bib}: какой забег?`} cands={pick.r.cands} best={pick.r.best} current={pick.a} onPick={pick.choose} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+/** Строка про участника на панели номера: фамилия, забег крупно и сколько он на трассе */
+export function AthleteLine({ pick }: { pick: Pick }) {
+  const { r, a, cand } = pick;
+  if (!r.cands.length) return <span className="tag bad">Нет в протоколе</span>;
+  if (!a) {
+    const running = r.cands.filter((c) => c.state === 'run').length;
+    return <span className="tag warn">{running ? `На трассе ${running} с этим №` : 'С этим № никого на трассе'}: выберите забег</span>;
+  }
+  const odd = pick.multi && cand && cand.state !== 'run';
+  if (pick.multi) return (
+    <>
+      <span className={`wavetag ${odd ? 'warn' : pick.auto ? 'ok' : 'man'}`}>{waveLabel(pick.idx.race, a.group)} · {pick.auto ? 'авто' : 'вручную'}</span>
+      {a.name}{a.ooc ? ' (ВК)' : ''}
+      <small>{cand ? stateText(cand) : ''}</small>
+      {r.warn && a === r.a && <span className="tag warn" style={{ marginTop: 2 }}>{r.warn}</span>}
+    </>
+  );
+  return (
+    <>
+      {a.name}{a.ooc ? ' (ВК)' : ''}
+      <small>{a.group}{a.team ? ` · ${a.team}` : ''}</small>
+      {r.warn && <span className="tag warn" style={{ marginTop: 2 }}>{r.warn}</span>}
+    </>
+  );
 }

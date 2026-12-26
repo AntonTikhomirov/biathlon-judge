@@ -298,7 +298,7 @@ export function buildAthletes(sheet: Sheet, map: Partial<Record<Field, number>>,
     const rename = new Map<string, string>();
     for (let w = 1; w <= wave; w++) {
       const ys = athletes.filter((a) => a.group === `Забег ${w}`).map((a) => +String(a.year)).filter((x) => x > 1900);
-      if (ys.length) rename.set(`Забег ${w}`, `Забег ${w} (${Math.min(...ys)}–${Math.max(...ys)} г.р.)`);
+      if (ys.length) { const lo = Math.min(...ys), hi = Math.max(...ys); rename.set(`Забег ${w}`, `Забег ${w} (${lo === hi ? lo : `${lo}–${hi}`} г.р.)`); }
     }
     athletes.forEach((a) => { a.group = rename.get(a.group) ?? a.group; });
   }
@@ -378,7 +378,8 @@ export async function exportProtocol(race: Race, events: RaceEvent[], approved =
   [...events].sort((a, b) => a.capturedAt + a.clockOffset - (b.capturedAt + b.clockOffset)).forEach((e) => {
     const p = e.payload;
     const data = e.type === 'finish' ? `финиш ${fmtClock(p.t!)}` : e.type === 'shot' ? `рубеж ${p.stage}: ${p.misses} пр.` : e.type === 'penalty' ? penaltyText(e) : e.type === 'status' ? `${p.status}${p.reason ? ' — ' + p.reason : ''}` : e.type === 'start' ? `старт ${p.group ?? 'всех'} ${fmtClock(p.t!)}` : `отмена${p.reason ? ' — ' + p.reason : ''}`;
-    log.addRow([fmtClock(e.capturedAt + e.clockOffset), e.judge || e.deviceId.slice(0, 6), roleName(e.role), e.type, e.bib ?? '', data, e.type === 'void' ? '' : alive.has(e.id) ? 'действует' : 'отменено', e.id, e.supersedes ?? '']);
+    const wave = e.type !== 'start' && e.type !== 'void' && p.group ? ` · ${p.group}${p.auto ? ' (забег определён автоматически)' : ''}` : '';
+    log.addRow([fmtClock(e.capturedAt + e.clockOffset), e.judge || e.deviceId.slice(0, 6), roleName(e.role), e.type, e.bib ?? '', data + wave, e.type === 'void' ? '' : alive.has(e.id) ? 'действует' : 'отменено', e.id, e.supersedes ?? '']);
   });
   [14, 16, 16, 9, 6, 30, 11, 38, 38].forEach((w, i) => (log.getColumn(i + 1).width = w));
 

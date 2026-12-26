@@ -1,9 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { confirmSound } from '../core/audio';
-import { aliveEvents, eventTime, fmtClock, pickAthlete } from '../core/compute';
+import { aliveEvents, fmtClock } from '../core/compute';
+import { waveLabel } from '../core/resolve';
 import { addEvent, now, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
-import { AthleteLine, buzz, JudgeBar, Keypad, Sheet, useAthletePick, useToast, useWakeLock, WaveSwitch } from './common';
+import { AthleteLine, buzz, JudgeBar, Keypad, Sheet, useAthletePick, useToast, useWakeLock, WaveChooser, WaveSwitch } from './common';
 
 /**
  * Финиш. Два сценария на одном экране:
@@ -27,13 +28,13 @@ export function FinishScreen() {
   const mine = useMemo(() => alive.filter((e) => e.type === 'finish' && e.deviceId === deviceId).sort((a, b) => b.payload.t! - a.payload.t!), [alive, deviceId]);
   const unassigned = mine.filter((e) => e.bib == null);
   const oldestUn = unassigned[unassigned.length - 1];
-  const starts = useMemo(() => alive.filter((e) => e.type === 'start'), [alive]);
+  const [askWave, setAskWave] = useState<RaceEvent | null>(null);
 
   const bib = buf ? Number(buf) : null;
-  const pick = useAthletePick(bib);
-  const ath = pick.a;
-  const doneAt = alive.find((e) => e.type === 'finish' && pick.owns(e))?.payload.t;
   const target = sel ?? oldestUn ?? null;
+  const pick = useAthletePick(bib, 'finish');
+  const ath = pick.a;
+  const doneAt = alive.find((e) => e.type === 'finish' && e.id !== target?.id && pick.owns(e))?.payload.t;
 
   const onFinish = async () => {
     const t = now();
@@ -43,24 +44,37 @@ export function FinishScreen() {
     buzz(60);
     setFlash(true);
     setTimeout(() => setFlash(false), 120);
-    await addEvent({ type: 'finish', bib, payload: { t, group: pick.group }, supersedes: null });
+    const e = await addEvent({ type: 'finish', bib, payload: { t, ...pick.wave() }, supersedes: null });
+    // время записано сразу; если забег не определился — спросить, но не задерживать отметку
+    if (bib != null && pick.multi && !pick.a) setAskWave(e);
+    else if (pick.auto) showToast(`№${bib} → ${pick.a!.group}`);
     setBuf('');
     setSel(null);
   };
 
+  const setWave = async (e: RaceEvent, group: string) => {
+    await addEvent({ type: 'finish', bib: e.bib, payload: { t: e.payload.t, group }, supersedes: e.id });
+    showToast(`№${e.bib} → ${group}`);
+  };
+
   const onAssign = async () => {
     if (!target || bib == null) return;
-    await addEvent({ type: 'finish', bib, payload: { t: target.payload.t, group: pick.group }, supersedes: target.id });
-    showToast(`№${bib} → ${fmtClock(target.payload.t!)}`);
+    // забег определяем на момент той отметки, а не «сейчас»
+    const w = pick.waveAt(target.payload.t!, target.id);
+    const e = await addEvent({ type: 'finish', bib, payload: { t: target.payload.t, ...(w ?? {}) }, supersedes: target.id });
+    showToast(`№${bib}${w?.group ? ` (${w.group})` : ''} → ${fmtClock(target.payload.t!)}`);
+    if (!w) setAskWave(e);
     setBuf('');
     setSel(null);
   };
 
   const rowName = (e: RaceEvent) => {
     if (e.bib == null) return '';
-    const { a, cands } = pickAthlete(race, starts, e.bib, e.payload.group, eventTime(e));
-    return a ? `${a.name} · ${a.group}` : cands.length ? 'забег не определён' : 'нет в протоколе!';
+    const a = pick.idx.ownerOf(e);
+    const multi = pick.idx.candidates(e.bib).length > 1;
+    return a ? (multi ? `${waveLabel(race, a.group)}${e.payload.auto ? ' авто' : ''} · ${a.name}` : `${a.name} · ${a.group}`) : multi ? '⚠ забег не определён' : 'нет в протоколе!';
   };
+  const wavesOf = (e: RaceEvent) => pick.idx.resolve(e.bib!, e.payload.t!, 'finish', e.id);
 
   let info: React.ReactNode = <span className="muted">Наберите номер. Можно и после отметки.</span>;
   if (bib != null) {
@@ -105,11 +119,18 @@ export function FinishScreen() {
             {menuFor.bib == null ? 'Присвоить номер' : 'Исправить номер'}
           </button>
           <p className="muted" style={{ fontSize: 15 }}>Затем наберите номер и нажмите ✓.</p>
+          {menuFor.bib != null && pick.idx.candidates(menuFor.bib).length > 1 && (
+            <button className="big" onClick={() => { setAskWave(menuFor); setMenuFor(null); }}>Сменить забег</button>
+          )}
           <button className="big danger" onClick={async () => { await addEvent({ type: 'void', bib: menuFor.bib, payload: { reason: 'удалено судьёй финиша' }, supersedes: menuFor.id }); setMenuFor(null); showToast('Отметка удалена', true); }}>
             Удалить отметку (лишнее нажатие)
           </button>
         </Sheet>
       )}
+      {askWave && askWave.bib != null && (() => {
+        const r = wavesOf(askWave);
+        return <WaveChooser title={`№${askWave.bib} в ${fmtClock(askWave.payload.t!)}: какой забег?`} cands={r.cands} best={r.best} current={pick.idx.ownerOf(askWave)} onPick={(g) => setWave(askWave, g)} onClose={() => setAskWave(null)} />;
+      })()}
       {toast}
     </div>
   );
