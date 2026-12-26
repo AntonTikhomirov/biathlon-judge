@@ -1,0 +1,21 @@
+name: Автопинг базы
+# Supabase Free усыпляет базу, если за неделю к ней почти не обращались.
+# Четыре раза в день читаем из базы. Ничего не пишем.
+# Упавший запуск = база не отвечает (или уснула): GitHub пришлёт письмо.
+# GitHub отключает расписание, если в публичном репозитории 60 дней нет изменений.
+# Включить снова: Actions → «Автопинг базы» → Enable workflow.
+on:
+  schedule:
+    - cron: '17 1,7,13,19 * * *' # UTC
+  workflow_dispatch:
+  pull_request: # правки самого пинга проверяем до слияния
+    paths: [.github/workflows/ping.yml, scripts/ping.sh]
+permissions:
+  contents: read
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/ping.sh
