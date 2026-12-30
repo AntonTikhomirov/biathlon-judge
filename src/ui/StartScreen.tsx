@@ -3,7 +3,7 @@ import { announceText, beepAt, canSpeak, ruVoice, soundPref, speak, stopBeeps, u
 import { aliveEvents, dayStart, fmtClock, fmtDur } from '../core/compute';
 import { addEvent, now, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
-import { buzz, JudgeBar, Sheet, useToast, useWakeLock } from './common';
+import { buzz, JudgeBar, Sheet, useEdgeTap, useToast, useWakeLock } from './common';
 
 /**
  * Старт. Одно нажатие СТАРТ = ноль гонки (или группы).
@@ -86,13 +86,14 @@ export function StartScreen() {
     else { setVoice(on); if (on) speak('Озвучка включена'); else if (canSpeak()) speechSynthesis.cancel(); }
   };
 
-  const doStart = async () => {
+  const doStart = async (at: number) => {
     unlockAudio();
-    const at = now();
     buzz([80, 40, 80]);
     await addEvent({ type: 'start', bib: null, payload: { t: at, group }, supersedes: null }, Date.now());
     showToast(`СТАРТ ${fmtClock(at)}`);
   };
+
+  const tap = useEdgeTap(doStart, () => showToast('Смахивание: старт не записан', true));
 
   return (
     <div className="judge">
@@ -139,7 +140,7 @@ export function StartScreen() {
       </div>
       <div className="action">
         {!anchor ? (
-          <button className="finishbtn" onPointerDown={(e) => { e.preventDefault(); doStart(); }}>СТАРТ<small>{group ?? (race.startMode === 'individual' ? `№${first?.bib ?? '—'}` : 'все группы')}</small></button>
+          <button className="finishbtn" {...tap}>СТАРТ<small>{group ?? (race.startMode === 'individual' ? `№${first?.bib ?? '—'}` : 'все группы')}</small></button>
         ) : (
           <button className="big" style={{ width: '100%' }} onClick={() => setConfirmVoid(anchor)}>Ошибочный старт — отменить</button>
         )}

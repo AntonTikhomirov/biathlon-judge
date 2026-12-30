@@ -3,7 +3,7 @@ import { confirmSound } from '../core/audio';
 import { aliveEvents, eventTime, fmtClock, pickAthlete } from '../core/compute';
 import { addEvent, now, useStore } from '../core/store';
 import type { RaceEvent } from '../core/types';
-import { AthleteLine, buzz, JudgeBar, Keypad, Sheet, useAthletePick, useToast, useWakeLock, WaveSwitch } from './common';
+import { AthleteLine, buzz, JudgeBar, Keypad, Sheet, useAthletePick, useEdgeTap, useToast, useWakeLock, WaveSwitch } from './common';
 
 /**
  * Финиш. Два сценария на одном экране:
@@ -35,9 +35,8 @@ export function FinishScreen() {
   const doneAt = alive.find((e) => e.type === 'finish' && pick.owns(e))?.payload.t;
   const target = sel ?? oldestUn ?? null;
 
-  const onFinish = async () => {
-    const t = now();
-    if (t - lastTap.current < 120) return; // защита от дребезга одного касания
+  const onFinish = async (t: number) => {
+    if (Math.abs(t - lastTap.current) < 120) return; // защита от дребезга одного касания
     lastTap.current = t;
     confirmSound();
     buzz(60);
@@ -47,6 +46,8 @@ export function FinishScreen() {
     setBuf('');
     setSel(null);
   };
+
+  const tap = useEdgeTap(onFinish, () => showToast('Смахивание: отметка не записана', true));
 
   const onAssign = async () => {
     if (!target || bib == null) return;
@@ -94,7 +95,7 @@ export function FinishScreen() {
       <Keypad value={buf} onChange={setBuf} onOk={onAssign} okDisabled={!target || bib == null}
         okLabel={target ? <>✓<br /><span style={{ fontSize: 15 }}>{fmtClock(target.payload.t!)}</span></> : '✓'} />
       <div className="action">
-        <button className={`finishbtn ${flash ? 'flash' : ''}`} onPointerDown={(e) => { e.preventDefault(); onFinish(); }} onKeyDown={(e) => { if (e.key === ' ') onFinish(); }}>
+        <button className={`finishbtn ${flash ? 'flash' : ''}`} {...tap} onKeyDown={(e) => { if (e.key === ' ') onFinish(now()); }}>
           ФИНИШ<small>{bib != null ? `с номером ${bib}` : 'без номера'}</small>
         </button>
       </div>
