@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as PtrEvent, type ReactNode } from 'react';
 import { aliveEvents, eventTime, fmtClock, pickAthlete } from '../core/compute';
 import type { Athlete, Race, RaceEvent, Role } from '../core/types';
+import { EdgeTap } from '../core/edgetap';
 import { soundPref, unlockAudio, confirmSound } from '../core/audio';
 import { clockOk, getState, now, refreshUsage, setRace, setRole, syncClock, useStore } from '../core/store';
 
@@ -145,6 +146,27 @@ export function useToast() {
   };
   const el = t ? <div className={`toast ${t.bad ? 'bad' : ''}`} role="status">{t.text}</div> : null;
   return [el, show] as const;
+}
+
+/**
+ * Большая кнопка у нижнего края: смахивание вверх за системной панелью не считается нажатием.
+ * В onTap приходит время касания, а не время отпускания.
+ */
+export function useEdgeTap(onTap: (t: number) => void, onSwipe: () => void) {
+  const swipe = useRef(onSwipe);
+  swipe.current = onSwipe;
+  const [tap] = useState(() => new EdgeTap(() => swipe.current()));
+  return {
+    onPointerDown: (e: PtrEvent<HTMLElement>) => {
+      e.preventDefault();
+      const t = now();
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* палец уже отпущен */ }
+      tap.down(e.pointerId, e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), () => onTap(t));
+    },
+    onPointerMove: (e: PtrEvent<HTMLElement>) => tap.move(e.pointerId, e.clientX, e.clientY),
+    onPointerUp: (e: PtrEvent<HTMLElement>) => tap.up(e.pointerId),
+    onPointerCancel: (e: PtrEvent<HTMLElement>) => tap.cancel(e.pointerId),
+  };
 }
 
 /** экран не гаснет, пока открыт режим судейства */
